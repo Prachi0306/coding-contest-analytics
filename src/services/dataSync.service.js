@@ -1,4 +1,5 @@
 const Contest = require('../models/Contest');
+const User = require('../models/User');
 const UserStats = require('../models/UserStats');
 const codeforcesService = require('./codeforces.service');
 const userRepository = require('../repositories/user.repository');
@@ -145,6 +146,84 @@ class DataSyncService {
 
 
 
+  _parseValidTimestamp(value) {
+    if (value === null || value === undefined || typeof value === 'boolean') {
+      return null;
+    }
+    if (value instanceof Date) {
+      return Number.isNaN(value.getTime()) ? null : new Date(value.getTime());
+    }
+    if (typeof value === 'number') {
+      if (!Number.isFinite(value)) return null;
+      const d = new Date(value);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    if (typeof value === 'string') {
+      const trimmed = value.trim();
+      if (!trimmed) return null;
+      const d = new Date(trimmed);
+      return Number.isNaN(d.getTime()) ? null : d;
+    }
+    return null;
+  }
+
+
+  async persistPlatformStats(userId, data) {
+    if (!data || data.status === 'failed' || !Array.isArray(data.contests) || data.contests.length === 0) {
+      return 0;
+    }
+
+    const validStats = [];
+    for (const entry of data.contests) {
+      if (!entry) continue;
+      const rawId = entry.contestId !== undefined && entry.contestId !== null
+        ? entry.contestId
+        : entry.contestCode;
+
+      if (rawId === undefined || rawId === null) continue;
+
+      const contestId = String(rawId).trim();
+      if (!contestId || contestId === 'undefined' || contestId === 'null') {
+        continue;
+      }
+
+      const validTimestamp = this._parseValidTimestamp(entry.timestamp);
+      if (!validTimestamp) {
+        logger.warn('Skipping platform stats entry with invalid or missing timestamp', {
+          platform: data.platform,
+          contestId,
+        });
+        continue;
+      }
+
+      const parsedRank = Number(entry.rank);
+      const rank = Number.isFinite(parsedRank) && parsedRank >= 0 ? parsedRank : 0;
+      const newRating = Number(entry.newRating ?? entry.rating ?? 0) || 0;
+      const oldRating = Number(entry.oldRating ?? 0) || 0;
+      const ratingChange = entry.ratingChange !== undefined && entry.ratingChange !== null
+        ? Number(entry.ratingChange) || 0
+        : (oldRating ? newRating - oldRating : 0);
+
+      validStats.push({
+        userId,
+        platform: data.platform,
+        contestId,
+        contestName: entry.contestName || 'Unknown Contest',
+        rank,
+        oldRating,
+        newRating,
+        ratingChange,
+        timestamp: validTimestamp,
+      });
+    }
+
+    if (validStats.length === 0) return 0;
+
+    const result = await UserStats.bulkUpsertStats(validStats);
+    return (result.upsertedCount || 0) + (result.modifiedCount || 0);
+  }
+
+
   async syncUserRatingHistory(userId, codeforcesHandle) {
     if (!userId) {
       throw AppError.badRequest('User ID is required for rating sync');
@@ -177,11 +256,11 @@ class DataSyncService {
         oldRating: entry.oldRating,
         newRating: entry.newRating,
         ratingChange: entry.ratingChange,
-        timestamp: entry.timestamp ? new Date(entry.timestamp) : new Date(),
+        timestamp: this._parseValidTimestamp(entry.timestamp),
       }));
 
       const validStats = statsDocs.filter((stat) => {
-        if (!stat.contestId || stat.rank === undefined || stat.rank === null) {
+        if (!stat.contestId || stat.rank === undefined || stat.rank === null || !stat.timestamp) {
           logger.warn('Skipping invalid stats entry', { stat });
           return false;
         }
@@ -230,7 +309,7 @@ class DataSyncService {
       throw AppError.notFound('User not found');
     }
 
-    const handle = user.platformHandles?.codeforces || user.handles?.codeforces;
+    const handle = User.resolveHandles(user).codeforces;
     if (!handle) {
       throw AppError.badRequest(
         'Please wait for full multi-platform background sync (next feature rollout), or add a Codeforces handle.'
@@ -272,12 +351,13 @@ class DataSyncService {
 
 
   async syncAllUsers() {
-    const User = require('../models/User');
-
     const users = await User.find({
-      'handles.codeforces': { $exists: true, $ne: '' },
+      $or: [
+        { 'platformHandles.codeforces': { $exists: true, $ne: '' } },
+        { 'handles.codeforces': { $exists: true, $ne: '' } },
+      ],
       isActive: true,
-    }).select('_id username handles.codeforces');
+    }).select('_id username platformHandles handles');
 
     logger.info(`Starting batch sync for ${users.length} users`);
 
@@ -289,10 +369,13 @@ class DataSyncService {
     };
 
     for (const user of users) {
+      const cfHandle = User.resolveHandles(user).codeforces;
+      if (!cfHandle) continue;
+
       try {
         const syncResult = await this.syncUserRatingHistory(
           user._id.toString(),
-          user.handles.codeforces
+          cfHandle
         );
         results.synced++;
         results.details.push({

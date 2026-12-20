@@ -1,4 +1,5 @@
 const UserStats = require('../models/UserStats');
+const User = require('../models/User');
 const userRepository = require('../repositories/user.repository');
 const codeforcesService = require('../services/codeforces.service');
 const asyncHandler = require('../utils/asyncHandler');
@@ -79,7 +80,7 @@ const getLatestRating = asyncHandler(async (req, res) => {
 
 const getCodeforcesProfile = asyncHandler(async (req, res) => {
   const user = await userRepository.findById(req.user.id);
-  const handle = user?.platformHandles?.codeforces || user?.handles?.codeforces;
+  const handle = User.resolveHandles(user).codeforces;
 
   if (!handle) {
     throw AppError.badRequest(

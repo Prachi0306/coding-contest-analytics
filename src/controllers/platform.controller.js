@@ -1,5 +1,6 @@
 const platformAggregator = require('../services/platformAggregator.service');
 const userRepository = require('../repositories/user.repository');
+const User = require('../models/User');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/responseHandler');
 const AppError = require('../utils/AppError');
@@ -16,7 +17,7 @@ const getProfile = asyncHandler(async (req, res) => {
     throw AppError.notFound('User not found');
   }
 
-  const platformHandles = user.platformHandles || {};
+  const platformHandles = User.resolveHandles(user);
 
   const hasAnyHandle = Object.values(platformHandles).some(
     (h) => h && h.trim()
@@ -78,19 +79,19 @@ const getConnectionStatus = asyncHandler(async (req, res) => {
     throw AppError.notFound('User not found');
   }
 
-  const platformHandles = user.platformHandles || {};
+  const platformHandles = User.resolveHandles(user);
 
   const status = {
     codeforces: {
-      connected: !!(platformHandles.codeforces && platformHandles.codeforces.trim()),
+      connected: !!platformHandles.codeforces,
       handle: platformHandles.codeforces || '',
     },
     leetcode: {
-      connected: !!(platformHandles.leetcode && platformHandles.leetcode.trim()),
+      connected: !!platformHandles.leetcode,
       handle: platformHandles.leetcode || '',
     },
     codechef: {
-      connected: !!(platformHandles.codechef && platformHandles.codechef.trim()),
+      connected: !!platformHandles.codechef,
       handle: platformHandles.codechef || '',
     },
   };

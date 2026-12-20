@@ -32,3 +32,6 @@ temp_*
 
 # Client build (tracked separately)
 client/dist/
+
+# Migration backups
+/backups/

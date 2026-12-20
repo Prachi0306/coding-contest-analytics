@@ -160,6 +160,7 @@ userStatsSchema.statics.getContestHistory = function (userId, options = {}) {
 userStatsSchema.statics.getStatsSummary = function (userId, platform) {
   return this.aggregate([
     { $match: { userId: new mongoose.Types.ObjectId(userId), platform: platform.toLowerCase() } },
+    { $sort: { timestamp: 1 } },
     {
       $group: {
         _id: null,
@@ -226,7 +227,13 @@ userStatsSchema.statics.getLeaderboard = function (platform, limit = 20) {
         _id: 0,
         userId: '$_id',
         username: '$user.username',
-        handle: { $ifNull: [`$user.platformHandles.${platform.toLowerCase()}`, `$user.handles.${platform.toLowerCase()}`] },
+        handle: {
+          $cond: {
+            if: { $gt: [{ $strLenCP: { $ifNull: [`$user.platformHandles.${platform.toLowerCase()}`, ''] } }, 0] },
+            then: `$user.platformHandles.${platform.toLowerCase()}`,
+            else: { $ifNull: [`$user.handles.${platform.toLowerCase()}`, ''] },
+          },
+        },
         latestRating: 1,
         maxRating: 1,
         totalContests: 1,

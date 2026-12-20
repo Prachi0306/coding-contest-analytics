@@ -65,6 +65,7 @@ const USER_CONTEST_QUERY = `
       finishTimeInSeconds
       contest {
         title
+        titleSlug
         startTime
       }
     }
@@ -149,21 +150,94 @@ function _parseTags(tagProblemCounts) {
 }
 
 
+function _shortTitleHash(raw) {
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return (hash >>> 0).toString(36);
+}
+
+function _deriveContestId(contestOrTitle, maybeStartTime) {
+  const contest =
+    contestOrTitle && typeof contestOrTitle === 'object'
+      ? contestOrTitle
+      : { title: contestOrTitle, startTime: maybeStartTime };
+
+  const titleSlug = typeof contest.titleSlug === 'string' ? contest.titleSlug.trim() : '';
+  if (titleSlug) {
+    return titleSlug;
+  }
+
+  const startTime = contest.startTime;
+  const hasValidStart =
+    startTime !== undefined && startTime !== null && Number.isFinite(Number(startTime));
+
+  const title = typeof contest.title === 'string' ? contest.title.trim() : '';
+  if (title && title.toLowerCase() !== 'unknown') {
+    if (/^(weekly|biweekly)\s+contest\s+\d+$/i.test(title)) {
+      return title.toLowerCase().replace(/\s+/g, '-');
+    }
+
+    const asciiSlug = title
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '');
+
+    const titleHash = _shortTitleHash(title);
+    if (hasValidStart) {
+      return asciiSlug ? `${asciiSlug}-${titleHash}-${startTime}` : `lc-${titleHash}-${startTime}`;
+    }
+    return asciiSlug ? `${asciiSlug}-${titleHash}` : `lc-${titleHash}`;
+  }
+
+  if (hasValidStart) {
+    return `lc-${startTime}`;
+  }
+
+  return null;
+}
+
 function _normalizeContests(history) {
   if (!Array.isArray(history)) return [];
 
-  return history
-    .filter((entry) => entry.attended)
-    .map((entry) => ({
-      contestName: entry.contest?.title || 'Unknown',
-      rank: entry.ranking || null,
-      rating: Math.round(entry.rating || 0),
-      problemsSolved: entry.problemsSolved || 0,
-      totalProblems: entry.totalProblems || 0,
-      timestamp: entry.contest?.startTime
-        ? new Date(entry.contest.startTime * 1000).toISOString()
-        : null,
-    }));
+  const attended = history
+    .filter((entry) => entry && entry.attended)
+    .map((entry) => {
+      const startTime = entry.contest?.startTime;
+      const contestName = entry.contest?.title || entry.contest?.titleSlug || 'Unknown';
+      const contestId = _deriveContestId(entry.contest);
+      const rating = Math.round(entry.rating || 0);
+      return {
+        contestId,
+        contestName,
+        rank: entry.ranking || null,
+        rating,
+        newRating: rating,
+        problemsSolved: entry.problemsSolved || 0,
+        totalProblems: entry.totalProblems || 0,
+        timestamp: startTime
+          ? new Date(startTime * 1000).toISOString()
+          : null,
+        _sortTime: startTime ? Number(startTime) : 0,
+      };
+    })
+    .filter((entry) => entry.contestId !== null);
+
+  attended.sort((a, b) => a._sortTime - b._sortTime);
+
+  let prevRating = null;
+  return attended.map(({ _sortTime, ...entry }) => {
+    const oldRating = prevRating !== null ? prevRating : 0;
+    const ratingChange = prevRating !== null ? entry.newRating - prevRating : 0;
+    prevRating = entry.newRating;
+    return {
+      ...entry,
+      oldRating,
+      ratingChange,
+    };
+  });
 }
 
 

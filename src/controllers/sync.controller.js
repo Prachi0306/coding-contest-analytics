@@ -12,7 +12,16 @@ const syncContests = asyncHandler(async (req, res) => {
 });
 
 const userRepository = require('../repositories/user.repository');
-const { addPlatformSyncJob } = require('../jobs/queues');
+const User = require('../models/User');
+const {
+  addPlatformSyncJob,
+  getJobStatus,
+  isRedisUnavailableError,
+  IN_PROGRESS_JOB_STATES,
+} = require('../jobs/queues');
+const dataSyncService = require('../services/dataSync.service');
+const upsolvingService = require('../services/upsolving.service');
+const platformAggregator = require('../services/platformAggregator.service');
 const AppError = require('../utils/AppError');
 const cacheMiddleware = require('../middleware/cache.middleware');
 
@@ -20,64 +29,131 @@ const cacheMiddleware = require('../middleware/cache.middleware');
 const syncMyRatings = asyncHandler(async (req, res) => {
   const userId = req.user.id;
   const user = await userRepository.findById(userId);
-  
+
   if (!user) {
     throw AppError.notFound('User not found');
   }
 
-  const handles = {
-    codeforces: user.platformHandles?.codeforces || user.handles?.codeforces,
-    leetcode: user.platformHandles?.leetcode || user.handles?.leetcode,
-    codechef: user.platformHandles?.codechef || user.handles?.codechef,
-  };
+  const handles = User.resolveHandles(user);
+  const configuredEntries = Object.entries(handles).filter(([, handle]) => Boolean(handle));
+
+  if (configuredEntries.length === 0) {
+    throw AppError.badRequest('No platform handles configured to sync.');
+  }
 
   const queuedPlatforms = [];
+  const newlyQueuedPlatforms = [];
+  const alreadyRunningPlatforms = [];
+  const syncedPlatforms = [];
+  const failedPlatforms = [];
+  const platformStatus = {};
 
-  const platformAggregator = require('../services/platformAggregator.service');
-  const UserStats = require('../models/UserStats');
+  for (const [platform, handle] of configuredEntries) {
+    try {
+      const queueResult = await addPlatformSyncJob(userId, platform, handle);
 
-  for (const [platform, handle] of Object.entries(handles)) {
-    if (handle) {
-      try {
-        await addPlatformSyncJob(userId, platform, handle);
+      if (queueResult && (queueResult.status === 'already_queued' || queueResult.newlyQueued === false)) {
         queuedPlatforms.push(platform);
-      } catch (err) {
-        const data = await platformAggregator.fetchSingleProfile(platform, handle);
-        if (data.status !== 'failed' && data.contests && data.contests.length > 0) {
-          const statsDocs = data.contests.map((entry) => ({
-            userId,
-            platform: data.platform,
-            contestId: String(entry.contestId),
-            contestName: entry.contestName || 'Unknown Contest',
-            rank: entry.rank || 0,
-            oldRating: entry.oldRating || 0,
-            newRating: entry.rating || entry.newRating || 0,
-            ratingChange: entry.ratingChange || 0,
-            timestamp: entry.timestamp ? new Date(entry.timestamp) : new Date(),
-          })).filter(stat => stat.contestId);
-          
-          if (statsDocs.length > 0) {
-            await UserStats.bulkUpsertStats(statsDocs);
-          }
+        alreadyRunningPlatforms.push(platform);
+        platformStatus[platform] = {
+          status: 'queued',
+          newlyQueued: false,
+          alreadyRunning: true,
+          jobState: queueResult.state || 'active',
+        };
+      } else {
+        queuedPlatforms.push(platform);
+        newlyQueuedPlatforms.push(platform);
+        platformStatus[platform] = {
+          status: 'queued',
+          newlyQueued: true,
+          alreadyRunning: false,
+          jobState: queueResult?.state || 'waiting',
+        };
+      }
+    } catch (queueErr) {
+      // Skip redundant Redis lookup when queue failure is clearly a Redis outage/timeout
+      let existingJob = null;
+      if (!isRedisUnavailableError(queueErr)) {
+        try {
+          existingJob = await getJobStatus(userId, platform);
+        } catch {
+          existingJob = null;
         }
+      }
+
+      // Skip fallback ONLY for genuinely in-progress/pending jobs
+      if (existingJob && IN_PROGRESS_JOB_STATES.has(existingJob.state)) {
         queuedPlatforms.push(platform);
+        alreadyRunningPlatforms.push(platform);
+        platformStatus[platform] = {
+          status: 'queued',
+          newlyQueued: false,
+          alreadyRunning: true,
+          jobState: existingJob.state,
+        };
+        continue;
+      }
+
+      try {
+        const data = await platformAggregator.fetchSingleProfile(platform, handle);
+        if (!data || data.status === 'failed') {
+          const errMsg = data?.error || `Failed to sync ${platform}`;
+          failedPlatforms.push({ platform, error: errMsg });
+          platformStatus[platform] = { status: 'failed', error: errMsg };
+          continue;
+        }
+
+        await dataSyncService.persistPlatformStats(userId, data);
+        await upsolvingService.persistSyncedSubmissions(userId, data);
+        syncedPlatforms.push(platform);
+        platformStatus[platform] = { status: 'synced' };
+      } catch (fallbackErr) {
+        failedPlatforms.push({ platform, error: fallbackErr.message || `Failed to sync ${platform}` });
+        platformStatus[platform] = { status: 'failed', error: fallbackErr.message || `Failed to sync ${platform}` };
       }
     }
   }
 
-  if (queuedPlatforms.length === 0) {
-    throw AppError.badRequest('No platform handles configured to sync.');
+  if (queuedPlatforms.length === 0 && syncedPlatforms.length === 0) {
+    throw AppError.serviceUnavailable(
+      `Failed to sync platform data: ${failedPlatforms.map((f) => `${f.platform} (${f.error})`).join('; ')}`
+    );
   }
 
   await cacheMiddleware.clearUserCache(userId);
 
-  return sendSuccess(res, 202, 'Data sync jobs enqueued successfully', {
+  const hasFailures = failedPlatforms.length > 0;
+  const hasQueued = queuedPlatforms.length > 0;
+  const statusCode = hasQueued ? 202 : 200;
+
+  let message = 'Data sync jobs enqueued successfully';
+  if (hasFailures) {
+    message = 'Data sync completed with partial failures';
+  } else if (!hasQueued) {
+    message = 'Data synced successfully';
+  } else if (newlyQueuedPlatforms.length === 0 && alreadyRunningPlatforms.length > 0) {
+    message = 'Sync jobs are already running or queued in the background';
+  }
+
+  return sendSuccess(res, statusCode, message, {
+    partial: hasFailures,
     queuedPlatforms,
-    message: 'Sync is running in the background. Please refresh the page in a few moments.'
+    newlyQueuedPlatforms,
+    alreadyRunningPlatforms,
+    syncedPlatforms,
+    failedPlatforms,
+    platformStatus,
+    message: hasQueued
+      ? (newlyQueuedPlatforms.length === 0 && alreadyRunningPlatforms.length > 0
+        ? 'Sync is already running in the background. Please refresh the page in a few moments.'
+        : 'Sync is running in the background. Please refresh the page in a few moments.')
+      : message,
   });
 });
 
 module.exports = {
   syncContests,
   syncMyRatings,
+  isRedisUnavailableError,
 };

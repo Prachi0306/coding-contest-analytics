@@ -50,8 +50,9 @@ const paginationQuery = Joi.object({
 
 
 const handles = Joi.object({
-  codeforces: platformHandle.label('codeforces handle'),
-  leetcode: platformHandle.label('leetcode handle'),
+  codeforces: platformHandle.allow('').label('codeforces handle'),
+  leetcode: platformHandle.allow('').label('leetcode handle'),
+  codechef: Joi.string().pattern(/^[a-zA-Z0-9_]*$/).max(64).trim().allow('').label('codechef handle'),
 }).min(0);
 
 module.exports = {

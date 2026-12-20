@@ -6,9 +6,9 @@ const { sendSuccess } = require('../utils/responseHandler');
 
 
 const register = asyncHandler(async (req, res) => {
-  const { email, username, password, handles } = req.body;
+  const { email, username, password, handles, platformHandles } = req.body;
 
-  const result = await authService.register({ email, username, password, handles });
+  const result = await authService.register({ email, username, password, handles, platformHandles });
 
   if (result.requiresVerification) {
     return sendSuccess(res, 201, result.message, {

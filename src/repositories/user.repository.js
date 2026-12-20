@@ -96,8 +96,21 @@ class UserRepository {
 
   async updateHandles(id, handles) {
     const update = {};
-    if (handles.codeforces !== undefined) update['handles.codeforces'] = handles.codeforces;
-    if (handles.leetcode !== undefined) update['handles.leetcode'] = handles.leetcode;
+    if (handles.codeforces !== undefined) {
+      const cf = String(handles.codeforces).trim();
+      update['handles.codeforces'] = cf;
+      update['platformHandles.codeforces'] = cf;
+    }
+    if (handles.leetcode !== undefined) {
+      const lc = String(handles.leetcode).trim();
+      update['handles.leetcode'] = lc;
+      update['platformHandles.leetcode'] = lc;
+    }
+    if (handles.codechef !== undefined) {
+      update['platformHandles.codechef'] = String(handles.codechef).trim();
+    }
+
+    if (Object.keys(update).length === 0) return this.findById(id);
 
     return User.findByIdAndUpdate(id, { $set: update }, { new: true, runValidators: true });
   }
@@ -106,13 +119,17 @@ class UserRepository {
   async updatePlatformHandles(id, platformHandles) {
     const update = {};
     if (platformHandles.codeforces !== undefined) {
-      update['platformHandles.codeforces'] = platformHandles.codeforces;
+      const cf = String(platformHandles.codeforces).trim();
+      update['platformHandles.codeforces'] = cf;
+      update['handles.codeforces'] = cf;
     }
     if (platformHandles.leetcode !== undefined) {
-      update['platformHandles.leetcode'] = platformHandles.leetcode;
+      const lc = String(platformHandles.leetcode).trim();
+      update['platformHandles.leetcode'] = lc;
+      update['handles.leetcode'] = lc;
     }
     if (platformHandles.codechef !== undefined) {
-      update['platformHandles.codechef'] = platformHandles.codechef;
+      update['platformHandles.codechef'] = String(platformHandles.codechef).trim();
     }
 
     if (Object.keys(update).length === 0) return this.findById(id);

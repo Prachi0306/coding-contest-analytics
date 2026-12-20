@@ -1,3 +1,4 @@
+const crypto = require('crypto');
 const { Queue } = require('bullmq');
 const { getRedisConnection } = require('../config/redis');
 const logger = require('../utils/logger');
@@ -9,6 +10,57 @@ const QUEUE_NAMES = {
   SYNC_LEETCODE: 'sync-leetcode',
   SYNC_CODECHEF: 'sync-codechef',
   SYNC_ALL_USERS: 'sync-all-users',
+};
+
+const IN_PROGRESS_JOB_STATES = new Set([
+  'active',
+  'waiting',
+  'delayed',
+  'prioritized',
+  'waiting-children',
+]);
+
+const TERMINAL_JOB_STATES = new Set(['completed', 'failed']);
+
+const REDIS_UNAVAILABLE_CODES = new Set([
+  'ECONNREFUSED',
+  'ECONNRESET',
+  'ETIMEDOUT',
+  'ENOTFOUND',
+  'EAI_AGAIN',
+  'EHOSTUNREACH',
+  'ENETUNREACH',
+  'EPIPE',
+  'NR_CLOSED',
+  'ERR_REDIS_UNAVAILABLE',
+]);
+
+const REDIS_UNAVAILABLE_NAMES = new Set([
+  'MaxRetriesPerRequestError',
+  'ConnectionError',
+]);
+
+const REDIS_UNAVAILABLE_MSG_REGEX =
+  /econnrefused|etimedout|enotfound|econnreset|connection is closed|connection timeout|connect timeout|command timed out|max retries per request|stream isn'?t writeable|redis.*(unavailable|not ready|connection|failed|timeout)|enableofflinequeue/i;
+
+const isRedisUnavailableError = (err) => {
+  if (!err || typeof err !== 'object') return false;
+
+  const checkSingle = (e) => {
+    if (!e || typeof e !== 'object') return false;
+    if (e.code && REDIS_UNAVAILABLE_CODES.has(String(e.code).toUpperCase())) {
+      return true;
+    }
+    if (e.name && REDIS_UNAVAILABLE_NAMES.has(e.name)) {
+      return true;
+    }
+    if (typeof e.message === 'string' && REDIS_UNAVAILABLE_MSG_REGEX.test(e.message)) {
+      return true;
+    }
+    return false;
+  };
+
+  return checkSingle(err) || checkSingle(err.cause);
 };
 
 
@@ -89,14 +141,158 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
 
   const jobId = `${userId}-${platform}`;
 
-  const job = await queue.add(
-    `sync-${platform}-${handle}`,
-    { userId, handle, platform, triggeredAt: new Date().toISOString() },
-    { jobId }
-  );
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const existingJob = await queue.getJob(jobId);
 
-  logger.info(`[Job] Added ${platform} sync for ${handle} (Job ID: ${job.id})`);
-  return job;
+    if (existingJob) {
+      const existingState = await existingJob.getState();
+
+      if (IN_PROGRESS_JOB_STATES.has(existingState)) {
+        const resolvedId = existingJob.id || jobId;
+        logger.info(`[Job] ${platform} sync for ${handle} already ${existingState} (Job ID: ${resolvedId})`);
+        return {
+          id: resolvedId,
+          jobId: resolvedId,
+          job: existingJob,
+          state: existingState,
+          status: 'already_queued',
+          newlyQueued: false,
+        };
+      }
+
+      if (TERMINAL_JOB_STATES.has(existingState) && typeof existingJob.retry === 'function') {
+        try {
+          if (existingJob.data?.handle !== handle && typeof existingJob.updateData === 'function') {
+            await existingJob.updateData({
+              ...(existingJob.data || {}),
+              userId,
+              handle,
+              platform,
+              triggeredAt: new Date().toISOString(),
+            });
+          }
+
+          await existingJob.retry(existingState, {
+            resetAttemptsMade: true,
+            resetAttemptsStarted: true,
+          });
+
+          const resolvedId = existingJob.id || jobId;
+          logger.info(`[Job] Re-queued ${platform} sync from ${existingState} for ${handle} (Job ID: ${resolvedId})`);
+          return {
+            id: resolvedId,
+            jobId: resolvedId,
+            job: existingJob,
+            state: 'waiting',
+            status: 'queued',
+            newlyQueued: true,
+          };
+        } catch (retryErr) {
+          if (isRedisUnavailableError(retryErr)) {
+            throw retryErr;
+          }
+
+          const rechecked = await queue.getJob(jobId);
+          if (rechecked) {
+            const recheckedState = await rechecked.getState();
+            if (IN_PROGRESS_JOB_STATES.has(recheckedState)) {
+              const resolvedId = rechecked.id || jobId;
+              logger.info(`[Job] ${platform} sync for ${handle} already ${recheckedState} concurrently (Job ID: ${resolvedId})`);
+              return {
+                id: resolvedId,
+                jobId: resolvedId,
+                job: rechecked,
+                state: recheckedState,
+                status: 'already_queued',
+                newlyQueued: false,
+              };
+            }
+          }
+          continue;
+        }
+      }
+    }
+
+    const enqueueToken = crypto.randomUUID();
+    const job = await queue.add(
+      `sync-${platform}-${handle}`,
+      {
+        userId,
+        handle,
+        platform,
+        triggeredAt: new Date().toISOString(),
+        enqueueToken,
+      },
+      { jobId }
+    );
+
+    const storedJob = await queue.getJob(jobId);
+    if (storedJob) {
+      const storedState = await storedJob.getState();
+      const storedToken = storedJob.data && storedJob.data.enqueueToken;
+      const isOurJob = storedToken
+        ? storedToken === enqueueToken
+        : job?.data?.enqueueToken === enqueueToken && !TERMINAL_JOB_STATES.has(storedState);
+
+      if (!isOurJob) {
+        if (IN_PROGRESS_JOB_STATES.has(storedState)) {
+          const resolvedId = storedJob.id || jobId;
+          logger.info(`[Job] ${platform} sync for ${handle} already ${storedState} concurrently (Job ID: ${resolvedId})`);
+          return {
+            id: resolvedId,
+            jobId: resolvedId,
+            job: storedJob,
+            state: storedState,
+            status: 'already_queued',
+            newlyQueued: false,
+          };
+        }
+        if (TERMINAL_JOB_STATES.has(storedState)) {
+          continue;
+        }
+      }
+
+      const resolvedId = storedJob.id || job?.id || jobId;
+      logger.info(`[Job] Added ${platform} sync for ${handle} (Job ID: ${resolvedId})`);
+      return {
+        id: resolvedId,
+        jobId: resolvedId,
+        job: storedJob,
+        state: storedState && storedState !== 'unknown' ? storedState : 'waiting',
+        status: 'queued',
+        newlyQueued: true,
+      };
+    }
+
+    const resolvedId = job?.id || jobId;
+    logger.info(`[Job] Added ${platform} sync for ${handle} (Job ID: ${resolvedId})`);
+    return {
+      id: resolvedId,
+      jobId: resolvedId,
+      job,
+      state: 'waiting',
+      status: 'queued',
+      newlyQueued: true,
+    };
+  }
+
+  const finalJob = await queue.getJob(jobId);
+  if (finalJob) {
+    const finalState = await finalJob.getState();
+    if (IN_PROGRESS_JOB_STATES.has(finalState)) {
+      const resolvedId = finalJob.id || jobId;
+      return {
+        id: resolvedId,
+        jobId: resolvedId,
+        job: finalJob,
+        state: finalState,
+        status: 'already_queued',
+        newlyQueued: false,
+      };
+    }
+  }
+
+  throw new Error(`Unable to schedule ${platform} sync job due to concurrent state contention`);
 };
 
 
@@ -186,6 +382,9 @@ const closeQueues = async () => {
 
 module.exports = {
   QUEUE_NAMES,
+  IN_PROGRESS_JOB_STATES,
+  TERMINAL_JOB_STATES,
+  isRedisUnavailableError,
   initQueues,
   addContestSyncJob,
   addPlatformSyncJob,

@@ -6,7 +6,7 @@ const logger = require('../utils/logger');
 
 class AuthService {
 
-  async register({ email, username, password, handles }) {
+  async register({ email, username, password, handles, platformHandles }) {
     const crypto = require('crypto');
     const bcrypt = require('bcryptjs');
     const emailService = require('./email.service');
@@ -23,6 +23,17 @@ class AuthService {
       throw AppError.conflict('This username is already taken');
     }
 
+    const mergedInput = { ...(handles || {}), ...(platformHandles || {}) };
+    const canonicalPlatformHandles = {
+      codeforces: (mergedInput.codeforces || '').trim(),
+      leetcode: (mergedInput.leetcode || '').trim(),
+      codechef: (mergedInput.codechef || '').trim(),
+    };
+    const legacyHandles = {
+      codeforces: canonicalPlatformHandles.codeforces,
+      leetcode: canonicalPlatformHandles.leetcode,
+    };
+
     const token = crypto.randomBytes(32).toString('hex');
     const hashedToken = await bcrypt.hash(token, 10);
     const tokenExpiry = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
@@ -32,6 +43,17 @@ class AuthService {
       user.verificationTokenExpiresAt = tokenExpiry;
       user.password = password; // update password to new one if unverified
       user.username = username;
+      if (handles || platformHandles) {
+        user.platformHandles = {
+          codeforces: canonicalPlatformHandles.codeforces || user.platformHandles?.codeforces || '',
+          leetcode: canonicalPlatformHandles.leetcode || user.platformHandles?.leetcode || '',
+          codechef: canonicalPlatformHandles.codechef || user.platformHandles?.codechef || '',
+        };
+        user.handles = {
+          codeforces: user.platformHandles.codeforces,
+          leetcode: user.platformHandles.leetcode,
+        };
+      }
       user.verificationAttempts = 0;
       user.lastVerificationResend = new Date();
       await user.save();
@@ -40,7 +62,8 @@ class AuthService {
         email,
         username,
         password,
-        handles: handles || {},
+        handles: legacyHandles,
+        platformHandles: canonicalPlatformHandles,
       });
       await User.updateOne(
         { _id: user._id },

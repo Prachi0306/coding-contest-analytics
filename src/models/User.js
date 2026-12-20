@@ -221,6 +221,26 @@ userSchema.methods.toPublicProfile = function () {
 
 
 
+userSchema.methods.getResolvedHandles = function () {
+  return User.resolveHandles(this);
+};
+
+
+userSchema.statics.resolveHandles = function (user) {
+  if (!user) {
+    return { codeforces: '', leetcode: '', codechef: '' };
+  }
+  const ph = user.platformHandles || {};
+  const legacy = user.handles || {};
+
+  return {
+    codeforces: (ph.codeforces !== undefined && ph.codeforces !== '' ? ph.codeforces : legacy.codeforces || '').trim(),
+    leetcode: (ph.leetcode !== undefined && ph.leetcode !== '' ? ph.leetcode : legacy.leetcode || '').trim(),
+    codechef: (ph.codechef || '').trim(),
+  };
+};
+
+
 userSchema.statics.findByEmail = function (email) {
   return this.findOne({ email: email.toLowerCase() });
 };

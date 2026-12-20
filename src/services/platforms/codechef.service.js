@@ -69,18 +69,89 @@ async function _requestWithRetry(url, attempt = 0) {
 }
 
 
+function _deriveCodeChefContestId(entry) {
+  if (entry.code && String(entry.code).trim()) {
+    return String(entry.code).trim();
+  }
+  if (entry.name && String(entry.name).trim() && entry.end_date) {
+    const parsedDate = new Date(entry.end_date);
+    if (!Number.isNaN(parsedDate.getTime())) {
+      const ts = parsedDate.getTime();
+      const slug = String(entry.name)
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, '-')
+        .replace(/^-|-$/g, '');
+      if (slug) return `${slug}-${ts}`;
+    }
+  }
+  return null;
+}
+
 function _parseContests(data) {
   try {
-    const ratingData = data.ratingData || [];
-    return ratingData.map((entry) => ({
-      contestName: entry.name || entry.code || 'Unknown',
-      contestCode: entry.code || null,
-      rating: parseInt(entry.rating, 10) || null,
-      rank: parseInt(entry.rank, 10) || null,
-      timestamp: entry.end_date
-        ? new Date(entry.end_date).toISOString()
-        : null,
+    const ratingData = Array.isArray(data) ? data : (data?.ratingData || []);
+    const dated = [];
+    const undated = [];
+
+    for (const entry of ratingData) {
+      if (!entry) continue;
+      const contestId = _deriveCodeChefContestId(entry);
+      if (!contestId) continue;
+
+      const rating = parseInt(entry.rating, 10);
+      const newRating = Number.isFinite(rating) ? rating : 0;
+      const parsedRank = parseInt(entry.rank, 10);
+
+      let timestamp = null;
+      let sortTime = null;
+      if (entry.end_date) {
+        const parsedDate = new Date(entry.end_date);
+        if (!Number.isNaN(parsedDate.getTime())) {
+          timestamp = parsedDate.toISOString();
+          sortTime = parsedDate.getTime();
+        }
+      }
+
+      const item = {
+        contestId,
+        contestName: entry.name || entry.code || 'Unknown',
+        contestCode: entry.code || null,
+        rating: Number.isFinite(rating) ? rating : null,
+        newRating,
+        rank: Number.isFinite(parsedRank) ? parsedRank : null,
+        timestamp,
+        _sortTime: sortTime,
+      };
+
+      if (sortTime !== null) {
+        dated.push(item);
+      } else {
+        undated.push(item);
+      }
+    }
+
+    dated.sort((a, b) => a._sortTime - b._sortTime);
+
+    let prevRating = null;
+    const datedNormalized = dated.map(({ _sortTime, ...entry }) => {
+      const oldRating = prevRating !== null ? prevRating : 0;
+      const ratingChange = prevRating !== null ? entry.newRating - prevRating : 0;
+      prevRating = entry.newRating;
+      return {
+        ...entry,
+        oldRating,
+        ratingChange,
+      };
+    });
+
+    const undatedNormalized = undated.map(({ _sortTime, ...entry }) => ({
+      ...entry,
+      oldRating: 0,
+      ratingChange: 0,
     }));
+
+    return [...datedNormalized, ...undatedNormalized];
   } catch (error) {
     logger.warn('CodeChef: failed to parse contest data', { error: error.message });
     return [];
@@ -162,15 +233,7 @@ async function fetchProfile(handle) {
     if (historyMatch) {
       try {
         const ratingData = JSON.parse(historyMatch[1]);
-        contests = ratingData.map((entry) => ({
-          contestName: entry.name || entry.code || 'Unknown',
-          contestCode: entry.code || null,
-          rating: parseInt(entry.rating, 10) || null,
-          rank: parseInt(entry.rank, 10) || null,
-          timestamp: entry.end_date
-            ? new Date(entry.end_date).toISOString()
-            : null,
-        }));
+        contests = _parseContests(ratingData);
       } catch (err) {
         logger.warn(`Codechef failed to parse native contest array for ${trimmedHandle}`);
       }

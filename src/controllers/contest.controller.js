@@ -180,7 +180,7 @@ const getContestById = asyncHandler(async (req, res) => {
 
   const contest = await Contest.findByPlatformAndId(
     platform.toLowerCase(),
-    parseInt(contestId, 10)
+    String(contestId).trim()
   );
 
   if (!contest) {

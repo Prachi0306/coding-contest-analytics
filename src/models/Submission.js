@@ -44,7 +44,16 @@ const submissionSchema = new mongoose.Schema(
   }
 );
 
-submissionSchema.index({ externalSubmissionId: 1, contestId: 1 }, { unique: true, partialFilterExpression: { externalSubmissionId: { $exists: true, $type: "string" } } });
+submissionSchema.index(
+  { userId: 1, externalSubmissionId: 1, contestId: 1 },
+  {
+    name: 'userId_1_externalSubmissionId_1_contestId_1',
+    unique: true,
+    partialFilterExpression: {
+      externalSubmissionId: { $exists: true, $type: 'string', $gt: '' },
+    },
+  }
+);
 submissionSchema.index({ userId: 1, contestId: 1, problemId: 1 });
 
 const Submission = mongoose.model('Submission', submissionSchema);

@@ -12,6 +12,7 @@ const register = Joi.object({
     .messages({ 'any.only': 'Passwords do not match' })
     .label('confirmPassword'),
   handles: handles.optional().default({}),
+  platformHandles: handles.optional(),
 });
 
 

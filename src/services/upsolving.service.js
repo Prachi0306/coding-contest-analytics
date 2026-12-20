@@ -71,9 +71,15 @@ class UpsolvingService {
 
     problems.forEach((problem) => {
       const subs = submissionGroups[problem.problemId] || [];
-      const attempts = subs.length;
+      const externalSubs = subs.filter(
+        (s) => typeof s.externalSubmissionId === 'string' && s.externalSubmissionId.trim() !== ''
+      );
+      const manualSubs = subs.filter(
+        (s) => !s.externalSubmissionId || String(s.externalSubmissionId).trim() === ''
+      );
+      const attempts = externalSubs.length;
       totalAttempts += attempts;
-      
+
       const problemData = {
         _id: problem._id,
         problemId: problem.problemId,
@@ -85,7 +91,7 @@ class UpsolvingService {
         attempts,
       };
 
-      if (attempts === 0) {
+      if (subs.length === 0) {
         unattempted.push(problemData);
         return;
       }
@@ -94,27 +100,37 @@ class UpsolvingService {
       let solvedAfter = false;
       let firstSolvedAt = null;
 
+      const validPostDecisions = [];
       for (const sub of subs) {
-        if (sub.verdict === 'OK' || sub.verdict === 'AC') {
+        const isOk = sub.verdict === 'OK' || sub.verdict === 'AC';
+        const isDuringValid = isOk && new Date(sub.timestamp) <= endTime && sub.isDuringContest;
+        if (isDuringValid) {
+          solvedDuring = true;
           if (!firstSolvedAt) firstSolvedAt = sub.timestamp;
-          // Valid during-contest submission: timestamp <= endTime AND isDuringContest participant type
-          if (new Date(sub.timestamp) <= endTime && sub.isDuringContest) {
-            solvedDuring = true;
-          } else {
-            solvedAfter = true;
-          }
+        } else if (isOk || sub.verdict === 'MANUAL_UNSOLVED') {
+          validPostDecisions.push(sub);
+          if (isOk && !firstSolvedAt) firstSolvedAt = sub.timestamp;
+        }
+      }
+
+      if (validPostDecisions.length > 0) {
+        const latestDecision = validPostDecisions[validPostDecisions.length - 1];
+        if (latestDecision.verdict === 'OK' || latestDecision.verdict === 'AC') {
+          solvedAfter = true;
         }
       }
 
       problemData.solvedAt = firstSolvedAt;
 
-      // Solved during always takes precedence, even if AC later
+      // Solved during always takes precedence, even if AC later or manually toggled
       if (solvedDuring) {
         solvedDuringContest.push({ ...problemData, solvedDuringContest: true });
       } else if (solvedAfter) {
         upsolvedAfter.push({ ...problemData, solvedDuringContest: false });
-      } else {
+      } else if (externalSubs.length > 0 || manualSubs.some((s) => s.verdict === 'MANUAL_UNSOLVED')) {
         unsolved.push(problemData);
+      } else {
+        unattempted.push(problemData);
       }
     });
 
@@ -144,14 +160,77 @@ class UpsolvingService {
       throw AppError.notFound('Problem not found for this contest');
     }
 
-    const submission = await Submission.create({
+    const contest = await Contest.findById(contestId).select('startTime duration').lean();
+
+    const latestExisting = await Submission.findOne({ userId, contestId, problemId })
+      .sort({ timestamp: -1 })
+      .select('timestamp')
+      .lean();
+
+    const nowMs = Date.now();
+    const latestMs = latestExisting?.timestamp ? new Date(latestExisting.timestamp).getTime() : 0;
+    const overrideTimestamp = new Date(Math.max(nowMs, latestMs + 1));
+
+    const verdict = status === 'solved' ? 'OK' : 'MANUAL_UNSOLVED';
+    let isDuringContest = false;
+    if (status === 'solved' && Boolean(solvedDuringContest)) {
+      if (contest && contest.startTime) {
+        const endMs = new Date(contest.startTime).getTime() + (contest.duration || 0) * 1000;
+        isDuringContest = overrideTimestamp.getTime() <= endMs;
+      } else {
+        isDuringContest = true;
+      }
+    }
+
+    const manualFilter = {
       userId,
       contestId,
       problemId,
-      verdict: status === 'solved' ? 'OK' : 'MANUAL_UNSOLVED',
-      isDuringContest: solvedDuringContest,
-      timestamp: new Date()
-    });
+      $or: [
+        { externalSubmissionId: { $exists: false } },
+        { externalSubmissionId: null },
+        { externalSubmissionId: '' },
+      ],
+    };
+
+    const existingManualDocs = await Submission.find(manualFilter)
+      .sort({ timestamp: -1, createdAt: -1 })
+      .select('_id')
+      .lean();
+
+    let submission;
+    if (existingManualDocs.length > 0) {
+      const keepId = existingManualDocs[0]._id;
+      submission = await Submission.findOneAndUpdate(
+        { _id: keepId },
+        {
+          $set: {
+            userId,
+            contestId,
+            problemId,
+            verdict,
+            isDuringContest,
+            timestamp: overrideTimestamp,
+          },
+          $unset: { externalSubmissionId: '' },
+        },
+        { new: true, runValidators: true }
+      );
+
+      if (existingManualDocs.length > 1) {
+        const duplicateIds = existingManualDocs.slice(1).map((d) => d._id);
+        await Submission.deleteMany({ _id: { $in: duplicateIds } });
+      }
+    } else {
+      submission = await Submission.create({
+        userId,
+        contestId,
+        problemId,
+        verdict,
+        isDuringContest,
+        timestamp: overrideTimestamp,
+      });
+    }
 
     logger.info(`User ${userId} marked problem ${problemId} as ${status} for contest ${contestId}`);
     return submission;
@@ -163,56 +242,123 @@ class UpsolvingService {
 
     const stats = await Submission.aggregate([
       { $match: { userId: objectIdUser } },
+      {
+        $lookup: {
+          from: 'contests',
+          localField: 'contestId',
+          foreignField: '_id',
+          as: 'contest',
+        },
+      },
+      {
+        $unwind: {
+          path: '$contest',
+          preserveNullAndEmptyArrays: true,
+        },
+      },
+      {
+        $match: {
+          $expr: {
+            $or: [
+              { $not: '$contest' },
+              { $gte: ['$timestamp', '$contest.startTime'] },
+            ],
+          },
+        },
+      },
+      {
+        $addFields: {
+          _isDuringValid: {
+            $and: [
+              { $in: ['$verdict', ['OK', 'AC']] },
+              '$isDuringContest',
+              {
+                $or: [
+                  { $not: '$contest' },
+                  {
+                    $lte: [
+                      '$timestamp',
+                      { $add: ['$contest.startTime', { $multiply: ['$contest.duration', 1000] }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      },
       { $sort: { timestamp: 1 } },
       {
         $group: {
           _id: { contestId: '$contestId', problemId: '$problemId' },
-          submissions: { $push: '$$ROOT' }
-        }
+          submissions: { $push: '$$ROOT' },
+        },
       },
       {
         $project: {
           contestId: '$_id.contestId',
           problemId: '$_id.problemId',
           solvedDuringContest: {
-            $gt: [{
-              $size: {
-                $filter: {
-                  input: '$submissions',
-                  as: 'sub',
-                  cond: { $and: [ { $in: ['$$sub.verdict', ['OK', 'AC']] }, '$$sub.isDuringContest' ] }
-                }
-              }
-            }, 0]
+            $gt: [
+              {
+                $size: {
+                  $filter: {
+                    input: '$submissions',
+                    as: 'sub',
+                    cond: '$$sub._isDuringValid',
+                  },
+                },
+              },
+              0,
+            ],
           },
+          postContestDecisions: {
+            $filter: {
+              input: '$submissions',
+              as: 'sub',
+              cond: {
+                $and: [
+                  { $not: '$$sub._isDuringValid' },
+                  { $in: ['$$sub.verdict', ['OK', 'AC', 'MANUAL_UNSOLVED']] },
+                ],
+              },
+            },
+          },
+        },
+      },
+      {
+        $project: {
+          contestId: 1,
+          problemId: 1,
+          solvedDuringContest: 1,
+          lastPostDecision: { $arrayElemAt: ['$postContestDecisions', -1] },
+        },
+      },
+      {
+        $project: {
+          contestId: 1,
+          problemId: 1,
+          solvedDuringContest: 1,
           upsolvedAfter: {
-            $gt: [{
-              $size: {
-                $filter: {
-                  input: '$submissions',
-                  as: 'sub',
-                  cond: { $and: [ { $in: ['$$sub.verdict', ['OK', 'AC']] }, { $not: '$$sub.isDuringContest' } ] }
-                }
-              }
-            }, 0]
-          }
-        }
+            $in: ['$lastPostDecision.verdict', ['OK', 'AC']],
+          },
+        },
       },
       {
         $group: {
           _id: null,
           totalSolvedDuringContest: {
-            $sum: { $cond: ['$solvedDuringContest', 1, 0] }
+            $sum: { $cond: ['$solvedDuringContest', 1, 0] },
           },
           totalUpsolved: {
-            $sum: { $cond: [{ $and: [{ $not: '$solvedDuringContest' }, '$upsolvedAfter'] }, 1, 0] }
+            $sum: { $cond: [{ $and: [{ $not: '$solvedDuringContest' }, '$upsolvedAfter'] }, 1, 0] },
           },
           totalUnsolved: {
-            $sum: { $cond: [{ $and: [{ $not: '$solvedDuringContest' }, { $not: '$upsolvedAfter' }] }, 1, 0] }
+            $sum: { $cond: [{ $and: [{ $not: '$solvedDuringContest' }, { $not: '$upsolvedAfter' }] }, 1, 0] },
           },
-          contestIds: { $addToSet: '$contestId' }
-        }
-      }
+          contestIds: { $addToSet: '$contestId' },
+        },
+      },
     ]);
 
     if (stats.length === 0) {
@@ -268,6 +414,124 @@ class UpsolvingService {
 
     return contests;
   }
+  async persistExternalSubmissions(userId, submissionsWithInternalContestId) {
+    if (!Array.isArray(submissionsWithInternalContestId) || submissionsWithInternalContestId.length === 0) {
+      return { upsertedCount: 0, modifiedCount: 0 };
+    }
+
+    const submissionOps = submissionsWithInternalContestId
+      .map((sub) => {
+        if (!sub || !sub.internalContestId || !sub.submissionId || !sub.problem?.index) {
+          return null;
+        }
+
+        const extId = String(sub.submissionId).trim();
+        if (!extId || extId === 'undefined' || extId === 'null') return null;
+
+        return {
+          updateOne: {
+            filter: {
+              userId,
+              contestId: sub.internalContestId,
+              externalSubmissionId: extId,
+            },
+            update: {
+              $set: {
+                userId,
+                contestId: sub.internalContestId,
+                externalSubmissionId: extId,
+                problemId: String(sub.problem.index),
+                verdict: sub.verdict || 'UNKNOWN',
+                isDuringContest: ['CONTESTANT', 'OUT_OF_COMPETITION', 'VIRTUAL'].includes(sub.participantType),
+                timestamp: sub.timestamp ? new Date(sub.timestamp) : new Date(),
+              },
+            },
+            upsert: true,
+          },
+        };
+      })
+      .filter(Boolean);
+
+    if (submissionOps.length === 0) {
+      return { upsertedCount: 0, modifiedCount: 0 };
+    }
+
+    return Submission.bulkWrite(submissionOps, { ordered: false });
+  }
+
+  async persistSyncedSubmissions(userId, data) {
+    if (!data?.submissions || data.submissions.length === 0 || data.platform !== 'codeforces') {
+      return { problemsUpserted: 0, submissionsUpserted: 0 };
+    }
+
+    const contestIds = [
+      ...new Set(
+        data.submissions
+          .map((s) => s?.contestId)
+          .filter((id) => id !== undefined && id !== null && String(id).trim() !== '')
+          .map((id) => String(id).trim())
+      ),
+    ];
+    if (contestIds.length === 0) {
+      return { problemsUpserted: 0, submissionsUpserted: 0 };
+    }
+
+    const contests = await Contest.find({ platform: data.platform, contestId: { $in: contestIds } });
+
+    const contestMap = {};
+    contests.forEach((c) => {
+      contestMap[c.contestId] = c._id;
+    });
+
+    const problemsMap = new Map();
+    const mappedSubmissions = [];
+
+    for (const sub of data.submissions) {
+      if (!sub.problem || !sub.problem.contestId || !sub.problem.index) continue;
+      const internalContestId = contestMap[String(sub.problem.contestId)];
+      if (!internalContestId) continue;
+
+      const probKey = `${internalContestId}-${sub.problem.index}`;
+      if (!problemsMap.has(probKey)) {
+        problemsMap.set(probKey, {
+          contestId: internalContestId,
+          problemId: sub.problem.index,
+          name: sub.problem.name || 'Unknown',
+          index: sub.problem.index,
+          platform: data.platform,
+          difficulty: sub.problem.rating ? String(sub.problem.rating) : '',
+          url: `https://codeforces.com/contest/${sub.problem.contestId}/problem/${sub.problem.index}`,
+        });
+      }
+
+      mappedSubmissions.push({
+        ...sub,
+        internalContestId,
+      });
+    }
+
+    let problemsUpserted = 0;
+    if (problemsMap.size > 0) {
+      const problemOps = Array.from(problemsMap.values()).map((p) => ({
+        updateOne: {
+          filter: { contestId: p.contestId, problemId: p.problemId, platform: p.platform },
+          update: { $set: p },
+          upsert: true,
+        },
+      }));
+      const probRes = await Problem.bulkWrite(problemOps, { ordered: false });
+      problemsUpserted = (probRes.upsertedCount || 0) + (probRes.modifiedCount || 0);
+    }
+
+    let submissionsUpserted = 0;
+    if (mappedSubmissions.length > 0) {
+      const subRes = await this.persistExternalSubmissions(userId, mappedSubmissions);
+      submissionsUpserted = (subRes.upsertedCount || 0) + (subRes.modifiedCount || 0);
+    }
+
+    return { problemsUpserted, submissionsUpserted };
+  }
+
   async syncContestProblems(userId, platform = 'codeforces', externalContestId) {
     const user = await User.findById(userId);
     if (!user) throw AppError.notFound('User not found');
@@ -287,19 +551,20 @@ class UpsolvingService {
     }
 
     if (plat === 'codeforces' || plat === 'codechef' || plat === 'leetcode') {
+      const resolvedHandles = User.resolveHandles(user);
       let handle;
       let serviceAdapter;
       
       if (plat === 'codeforces') {
-        handle = user.platformHandles?.codeforces || user.handles?.codeforces;
+        handle = resolvedHandles.codeforces;
         serviceAdapter = codeforcesService;
         if (!handle) throw AppError.badRequest('No Codeforces handle configured. Please add one in Settings.');
       } else if (plat === 'codechef') {
-        handle = user.platformHandles?.codechef || user.handles?.codechef;
+        handle = resolvedHandles.codechef;
         serviceAdapter = codechefService;
         if (!handle) throw AppError.badRequest('No CodeChef handle configured. Please add one in Settings.');
       } else if (plat === 'leetcode') {
-        handle = user.platformHandles?.leetcode || user.handles?.leetcode;
+        handle = resolvedHandles.leetcode;
         serviceAdapter = leetcodeService;
         if (!handle) throw AppError.badRequest('No LeetCode handle configured. Please add one in Settings.');
       }
@@ -371,35 +636,10 @@ class UpsolvingService {
         logger.warn(`Failed to fetch contest submissions for user ${handle}: ${err.message}`);
       }
 
-      const submissionOps = userSubmissions.map(sub => {
-        if (!sub.problem?.index) return null;
-        
-        return {
-          updateOne: {
-            filter: { 
-              userId: user._id, 
-              contestId: contest._id, 
-              externalSubmissionId: String(sub.submissionId) 
-            },
-            update: {
-              $set: {
-                userId: user._id,
-                contestId: contest._id,
-                externalSubmissionId: String(sub.submissionId),
-                problemId: String(sub.problem.index),
-                verdict: sub.verdict,
-                isDuringContest: ['CONTESTANT', 'OUT_OF_COMPETITION', 'VIRTUAL'].includes(sub.participantType),
-                timestamp: sub.timestamp ? new Date(sub.timestamp) : new Date(),
-              }
-            },
-            upsert: true
-          }
-        };
-      }).filter(Boolean);
-
-      if (submissionOps.length > 0) {
-        await Submission.bulkWrite(submissionOps, { ordered: false });
-      }
+      await this.persistExternalSubmissions(
+        user._id,
+        userSubmissions.map((sub) => ({ ...sub, internalContestId: contest._id }))
+      );
 
       return { 
         success: true, 
