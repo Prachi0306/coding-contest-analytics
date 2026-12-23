@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { Queue } = require('bullmq');
-const { getRedisConnection } = require('../config/redis');
+const redisConfig = require('../config/redis');
 const logger = require('../utils/logger');
 
 
@@ -33,6 +33,7 @@ const REDIS_UNAVAILABLE_CODES = new Set([
   'EPIPE',
   'NR_CLOSED',
   'ERR_REDIS_UNAVAILABLE',
+  'ERR_WORKERS_INACTIVE',
 ]);
 
 const REDIS_UNAVAILABLE_NAMES = new Set([
@@ -65,10 +66,21 @@ const isRedisUnavailableError = (err) => {
 
 
 let queues = {};
+let workersActive = false;
+
+const setWorkersActive = (active) => {
+  workersActive = Boolean(active);
+};
+
+const areWorkersActive = () => workersActive;
 
 
 const initQueues = () => {
-  const connection = getRedisConnection();
+  if (Object.keys(queues).length > 0) {
+    return queues;
+  }
+
+  const connection = redisConfig.getRedisConnection();
 
   const defaultJobOptions = {
     attempts: 3,
@@ -119,8 +131,17 @@ const initQueues = () => {
 
 
 
+const assertWorkersActive = () => {
+  if (!workersActive) {
+    const err = new Error('Background workers are inactive; queue unavailable');
+    err.code = 'ERR_WORKERS_INACTIVE';
+    throw err;
+  }
+};
+
+
 const addPlatformSyncJob = async (userId, platform, handle) => {
-  let queue = null;
+  assertWorkersActive();
 
   const getQueue = (p) => {
     switch (p) {
@@ -131,12 +152,16 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
     }
   };
 
-  queue = getQueue(platform);
+  let queue = getQueue(platform);
 
   if (!queue) {
-    initQueues();
-    queue = getQueue(platform);
-    if (!queue) throw new Error(`Invalid platform for queue: ${platform}`);
+    const validPlatforms = new Set(['codeforces', 'leetcode', 'codechef']);
+    if (!validPlatforms.has(platform)) {
+      throw new Error(`Invalid platform for queue: ${platform}`);
+    }
+    const err = new Error(`Queue not initialized for platform: ${platform}`);
+    err.code = 'ERR_WORKERS_INACTIVE';
+    throw err;
   }
 
   const jobId = `${userId}-${platform}`;
@@ -323,7 +348,12 @@ const getJobStatus = async (userId, platform) => {
 
 
 const addContestSyncJob = async () => {
-  if (!queues.syncContests) initQueues();
+  assertWorkersActive();
+  if (!queues.syncContests) {
+    const err = new Error('Contest sync queue not initialized');
+    err.code = 'ERR_WORKERS_INACTIVE';
+    throw err;
+  }
   const job = await queues.syncContests.add('sync-all-contests', {
     platform: 'all',
     triggeredAt: new Date().toISOString(),
@@ -334,7 +364,12 @@ const addContestSyncJob = async () => {
 
 
 const addBatchSyncJob = async () => {
-  if (!queues.syncAllUsers) initQueues();
+  assertWorkersActive();
+  if (!queues.syncAllUsers) {
+    const err = new Error('Batch sync queue not initialized');
+    err.code = 'ERR_WORKERS_INACTIVE';
+    throw err;
+  }
   const job = await queues.syncAllUsers.add('sync-all-users', {
     triggeredAt: new Date().toISOString(),
   });
@@ -344,7 +379,9 @@ const addBatchSyncJob = async () => {
 
 
 const scheduleRecurringJobs = async () => {
-  if (!queues.syncContests) initQueues();
+  if (!queues.syncContests || !queues.syncAllUsers) {
+    initQueues();
+  }
 
   await queues.syncContests.add(
     'scheduled-contest-sync',
@@ -372,12 +409,17 @@ const scheduleRecurringJobs = async () => {
 
 
 const closeQueues = async () => {
+  workersActive = false;
   const queueEntries = Object.entries(queues);
-  for (const [name, queue] of queueEntries) {
-    await queue.close();
-    logger.info(`Queue closed: ${name}`);
-  }
   queues = {};
+  for (const [name, queue] of queueEntries) {
+    try {
+      await queue.close();
+      logger.info(`Queue closed: ${name}`);
+    } catch (error) {
+      logger.warn(`Error closing queue ${name}: ${error.message}`);
+    }
+  }
 };
 
 module.exports = {
@@ -385,6 +427,8 @@ module.exports = {
   IN_PROGRESS_JOB_STATES,
   TERMINAL_JOB_STATES,
   isRedisUnavailableError,
+  setWorkersActive,
+  areWorkersActive,
   initQueues,
   addContestSyncJob,
   addPlatformSyncJob,

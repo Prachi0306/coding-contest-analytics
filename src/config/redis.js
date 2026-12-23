@@ -2,9 +2,18 @@ const IORedis = require('ioredis');
 const config = require('./index');
 const logger = require('../utils/logger');
 
-
+const MAX_RECONNECT_DELAY_MS = 15000;
 
 let connectionInstance = null;
+const trackedConnections = new Set();
+
+const defaultRetryStrategy = (role = 'default') => (times) => {
+  const delay = Math.min(Math.max(1, times) * 1000, MAX_RECONNECT_DELAY_MS);
+  if (times === 5 || times % 10 === 0) {
+    logger.warn(`Redis ${role}: reconnect attempt ${times}, retrying in ${delay}ms`);
+  }
+  return delay;
+};
 
 
 const isRedisAvailable = async () => {
@@ -28,19 +37,27 @@ const isRedisAvailable = async () => {
 };
 
 
-const createRedisConnection = (role = 'default') => {
+const createRedisConnection = (role = 'default', options = {}) => {
+  const isWorkerRole = typeof role === 'string' && role.startsWith('worker');
+  const resolvedMaxRetries =
+    options.maxRetriesPerRequest !== undefined
+      ? options.maxRetriesPerRequest
+      : (isWorkerRole ? null : 3);
+
   const connection = new IORedis(config.redisUrl, {
-    maxRetriesPerRequest: 3,
     enableReadyCheck: false,
     connectTimeout: 5000,
-    retryStrategy: (times) => {
-      if (times > 5) {
-        logger.error(`Redis ${role}: max retries reached, giving up`);
-        return null;
-      }
-      const delay = Math.min(times * 1000, 5000);
-      return delay;
-    },
+    retryStrategy: options.retryStrategy || defaultRetryStrategy(role),
+    ...options,
+    maxRetriesPerRequest: resolvedMaxRetries,
+  });
+
+  trackedConnections.add(connection);
+  connection.once('end', () => {
+    trackedConnections.delete(connection);
+    if (connectionInstance === connection) {
+      connectionInstance = null;
+    }
   });
 
   connection.on('connect', () => {
@@ -55,35 +72,58 @@ const createRedisConnection = (role = 'default') => {
 };
 
 
+const createWorkerRedisConnection = (role = 'worker', options = {}) => {
+  return createRedisConnection(role, {
+    ...options,
+    maxRetriesPerRequest: null,
+  });
+};
+
+
 const getRedisConnection = () => {
-  if (!connectionInstance) {
-    connectionInstance = createRedisConnection('shared');
+  if (!connectionInstance || connectionInstance.status === 'end') {
+    connectionInstance = createRedisConnection('shared', { maxRetriesPerRequest: 3 });
   }
   return connectionInstance;
 };
 
 
 const closeRedisConnections = async () => {
+  const toClose = new Set(trackedConnections);
   if (connectionInstance) {
+    toClose.add(connectionInstance);
+  }
+  connectionInstance = null;
+  trackedConnections.clear();
+
+  for (const conn of toClose) {
     try {
-      if (connectionInstance.status === 'ready' || connectionInstance.status === 'connect') {
-        await connectionInstance.quit();
+      if (conn.status === 'ready' || conn.status === 'connect') {
+        await conn.quit();
       } else {
-        connectionInstance.disconnect();
+        conn.disconnect();
       }
-      logger.info('Redis shared connection closed');
     } catch (error) {
       logger.warn(`Redis close error (safe to ignore): ${error.message}`);
-    } finally {
-      connectionInstance = null;
+      try { conn.disconnect(); } catch {}
     }
   }
+
+  if (toClose.size > 0) {
+    logger.info(`Closed ${toClose.size} Redis connection(s)`);
+  }
 };
+
+
+const getTrackedConnectionCount = () => trackedConnections.size;
 
 module.exports = {
   isRedisAvailable,
   createRedisConnection,
+  createWorkerRedisConnection,
   getRedisConnection,
   closeRedisConnections,
+  defaultRetryStrategy,
+  getTrackedConnectionCount,
 };
 

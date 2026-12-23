@@ -121,6 +121,11 @@ describe('BullMQ duplicate jobId resolution and syncMyRatings distinction (faith
     jest.clearAllMocks();
     mockQueueStores.clear();
     queuesModule.initQueues();
+    queuesModule.setWorkersActive(true);
+  });
+
+  afterEach(async () => {
+    await queuesModule.closeQueues();
   });
 
   afterEach(() => {

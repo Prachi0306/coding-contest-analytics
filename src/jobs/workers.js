@@ -1,5 +1,5 @@
 const { Worker } = require('bullmq');
-const { createRedisConnection } = require('../config/redis');
+const redisConfig = require('../config/redis');
 const { QUEUE_NAMES } = require('./queues');
 const dataSyncService = require('../services/dataSync.service');
 const platformAggregator = require('../services/platformAggregator.service');
@@ -12,6 +12,17 @@ const logger = require('../utils/logger');
 let workers = [];
 
 
+const hasActiveWorkers = () => workers.length > 0;
+
+
+const createWorkerConnection = (role) => {
+  if (typeof redisConfig.createWorkerRedisConnection === 'function') {
+    return redisConfig.createWorkerRedisConnection(role);
+  }
+  return redisConfig.createRedisConnection(role, { maxRetriesPerRequest: null });
+};
+
+
 const persistPlatformData = async (userId, data) => {
   return dataSyncService.persistPlatformStats(userId, data);
 };
@@ -22,6 +33,11 @@ const persistUpsolveData = async (userId, data) => {
 
 
 const startWorkers = () => {
+  if (workers.length > 0) {
+    logger.warn('BullMQ workers already started, skipping duplicate startup');
+    return workers;
+  }
+
   const cronService = require('../services/cron.service');
 
   const contestWorker = new Worker(
@@ -33,7 +49,7 @@ const startWorkers = () => {
       return result;
     },
     {
-      connection: createRedisConnection('worker-contests'),
+      connection: createWorkerConnection('worker-contests'),
       concurrency: 1,
       limiter: { max: 1, duration: 60000 },
     }
@@ -54,7 +70,7 @@ const startWorkers = () => {
       return data;
     },
     {
-      connection: createRedisConnection('worker-codeforces'),
+      connection: createWorkerConnection('worker-codeforces'),
       concurrency: 2,
       limiter: { max: 5, duration: 10000 },
     }
@@ -74,7 +90,7 @@ const startWorkers = () => {
       return data;
     },
     {
-      connection: createRedisConnection('worker-leetcode'),
+      connection: createWorkerConnection('worker-leetcode'),
       concurrency: 2,
     }
   );
@@ -93,7 +109,7 @@ const startWorkers = () => {
       return data;
     },
     {
-      connection: createRedisConnection('worker-codechef'),
+      connection: createWorkerConnection('worker-codechef'),
       concurrency: 2,
     }
   );
@@ -120,7 +136,7 @@ const startWorkers = () => {
       return result;
     },
     {
-      connection: createRedisConnection('worker-batch-sync'),
+      connection: createWorkerConnection('worker-batch-sync'),
       concurrency: 1,
     }
   );
@@ -166,16 +182,22 @@ const startWorkers = () => {
 
 
 const stopWorkers = async () => {
-  for (const worker of workers) {
-    await worker.close();
-    logger.info(`Worker closed: ${worker.name}`);
-  }
+  const currentWorkers = [...workers];
   workers = [];
+  for (const worker of currentWorkers) {
+    try {
+      await worker.close();
+      logger.info(`Worker closed: ${worker.name}`);
+    } catch (error) {
+      logger.warn(`Error closing worker ${worker?.name}: ${error.message}`);
+    }
+  }
 };
 
 module.exports = {
   startWorkers,
   stopWorkers,
+  hasActiveWorkers,
   persistPlatformData,
   persistUpsolveData,
 };
