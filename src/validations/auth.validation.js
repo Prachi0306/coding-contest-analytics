@@ -45,8 +45,29 @@ const changePassword = Joi.object({
     return value;
   });
 
+const verifyEmail = Joi.object({
+  email: email.required().label('email'),
+  token: Joi.string().trim().min(1).max(256).required().label('token'),
+});
+
+const resendVerification = Joi.object({
+  email: email.required().label('email'),
+});
+
+const updateUsername = Joi.object({
+  username: username.required().label('username'),
+});
+
+const updateAvatar = Joi.object({
+  avatar: Joi.string().trim().min(1).max(7500000).required().label('avatar'),
+});
+
 module.exports = {
   register,
   login,
   changePassword,
+  verifyEmail,
+  resendVerification,
+  updateUsername,
+  updateAvatar,
 };

@@ -4,6 +4,7 @@ const { QUEUE_NAMES } = require('./queues');
 const dataSyncService = require('../services/dataSync.service');
 const platformAggregator = require('../services/platformAggregator.service');
 const upsolvingService = require('../services/upsolving.service');
+const distributedLock = require('../utils/distributedLock');
 const logger = require('../utils/logger');
 
 
@@ -27,7 +28,7 @@ const startWorkers = () => {
     QUEUE_NAMES.SYNC_CONTESTS,
     async (job) => {
       logger.info(`[Worker] Processing contest sync job: ${job.id}`, { data: job.data });
-      const result = await cronService.syncContests();
+      const result = await cronService.syncContests({ source: 'bullmq-worker' });
       logger.info(`[Worker] Contest sync job complete: ${job.id}`, result);
       return result;
     },
@@ -101,7 +102,16 @@ const startWorkers = () => {
     QUEUE_NAMES.SYNC_ALL_USERS,
     async (job) => {
       logger.info(`[Worker] Processing batch sync job: ${job.id}`);
-      const result = await dataSyncService.syncAllUsers();
+      const outcome = await distributedLock.withLock(
+        'lock:cron:batch_user_sync',
+        300000,
+        () => dataSyncService.syncAllUsers()
+      );
+      if (!outcome.acquired) {
+        logger.info(`[Worker] Skipping batch sync job ${job.id} — lock already held`);
+        return { skipped: true, reason: 'Batch sync already in progress' };
+      }
+      const result = outcome.result;
       logger.info(`[Worker] Batch sync complete: ${job.id}`, {
         synced: result.synced,
         failed: result.failed,

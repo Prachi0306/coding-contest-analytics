@@ -17,11 +17,19 @@ const contestIdParamsSchema = Joi.object({
 
 const updateStatusParamsSchema = Joi.object({
   contestId: objectId.required().label('contestId'),
-  problemId: Joi.string().trim().min(1).required().label('problemId'),
+  problemId: Joi.string()
+    .trim()
+    .min(1)
+    .max(120)
+    .pattern(/^[a-zA-Z0-9_.-]+$/)
+    .required()
+    .label('problemId')
+    .messages({ 'string.pattern.base': 'problemId contains invalid characters' }),
 });
 
 const updateStatusBodySchema = Joi.object({
   status: Joi.string().valid('solved', 'unsolved').required().label('status'),
+  solvedDuringContest: Joi.boolean().optional().label('solvedDuringContest'),
 });
 
 router.use(authenticate);
@@ -33,12 +41,27 @@ router.get('/stats', upsolveController.getUpsolveStats);
 router.get('/contests', upsolveController.getContestsWithProblems);
 
 const externalContestIdParamsSchema = Joi.object({
-  contestId: Joi.string().required().label('contestId'),
+  contestId: Joi.string()
+    .trim()
+    .min(1)
+    .max(120)
+    .pattern(/^[a-zA-Z0-9_.-]+$/)
+    .required()
+    .label('contestId')
+    .messages({ 'string.pattern.base': 'contestId contains invalid characters' }),
+});
+
+const syncContestPlatformSchema = Joi.object({
+  platform: Joi.string().trim().lowercase().valid('codeforces', 'leetcode', 'codechef').optional().label('platform'),
 });
 
 router.post(
   '/sync/:contestId',
-  validateMultiple({ params: externalContestIdParamsSchema }),
+  validateMultiple({
+    params: externalContestIdParamsSchema,
+    query: syncContestPlatformSchema,
+    body: syncContestPlatformSchema,
+  }),
   upsolveController.syncContestProblems
 );
 

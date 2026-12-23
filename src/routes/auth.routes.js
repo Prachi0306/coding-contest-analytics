@@ -3,25 +3,21 @@ const authController = require('../controllers/auth.controller');
 const { validate } = require('../middleware/validate');
 const { authenticate } = require('../middleware/auth');
 const { authSchemas } = require('../validations');
-const rateLimit = require('express-rate-limit');
-
-const verifyLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 5, // Limit each IP to 5 requests per windowMs for verification
-  message: { status: 'error', message: 'Too many verification attempts. Please try again later.' }
-});
-
-const resendLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000,
-  max: 3, // Limit each IP to 3 resend requests per window
-  message: { status: 'error', message: 'Too many resend attempts. Please try again later.' }
-});
+const {
+  loginLimiter,
+  registerLimiter,
+  verifyLimiter,
+  resendLimiter,
+  changePasswordLimiter,
+  accountMutationLimiter,
+} = require('../middleware/rateLimiter');
 
 const router = express.Router();
 
 
 router.post(
   '/register',
+  registerLimiter,
   validate(authSchemas.register),
   authController.register
 );
@@ -29,18 +25,21 @@ router.post(
 router.post(
   '/verify-email',
   verifyLimiter,
+  validate(authSchemas.verifyEmail),
   authController.verifyEmail
 );
 
 router.post(
   '/resend-verification',
   resendLimiter,
+  validate(authSchemas.resendVerification),
   authController.resendVerification
 );
 
 
 router.post(
   '/login',
+  loginLimiter,
   validate(authSchemas.login),
   authController.login
 );
@@ -50,6 +49,7 @@ router.post(
 router.put(
   '/change-password',
   authenticate,
+  changePasswordLimiter,
   validate(authSchemas.changePassword),
   authController.changePassword
 );
@@ -58,6 +58,8 @@ router.put(
 router.put(
   '/username',
   authenticate,
+  accountMutationLimiter,
+  validate(authSchemas.updateUsername),
   authController.updateUsername
 );
 
@@ -65,6 +67,8 @@ router.put(
 router.put(
   '/avatar',
   authenticate,
+  accountMutationLimiter,
+  validate(authSchemas.updateAvatar),
   authController.updateAvatar
 );
 

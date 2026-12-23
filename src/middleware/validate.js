@@ -44,7 +44,8 @@ const validateMultiple = (schemas) => {
         continue;
       }
 
-      const { error, value } = schema.validate(req[source], {
+      const targetData = req[source] === undefined ? {} : req[source];
+      const { error, value } = schema.validate(targetData, {
         abortEarly: false,
         stripUnknown: true,
         convert: true,

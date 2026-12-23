@@ -3,9 +3,30 @@ const path = require('path');
 
 dotenv.config({ path: path.resolve(__dirname, '../../.env') });
 
+const parseTrustProxy = (raw, env) => {
+  if (raw === undefined || raw === null || raw === '') {
+    return env === 'production' ? 1 : false;
+  }
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === 'false' || normalized === '0' || normalized === 'no') {
+    return false;
+  }
+  if (/^\d+$/.test(normalized)) {
+    const hops = parseInt(normalized, 10);
+    return hops > 0 ? hops : false;
+  }
+  if (normalized === 'true') {
+    return 1;
+  }
+  return String(raw).trim();
+};
+
+const env = process.env.NODE_ENV || 'development';
+
 const config = {
-  env: process.env.NODE_ENV || 'development',
+  env,
   port: parseInt(process.env.PORT, 10) || 5000,
+  trustProxy: parseTrustProxy(process.env.TRUST_PROXY, env),
 
   mongodbUri: process.env.MONGODB_URI || 'mongodb://localhost:27017/coding-contest-analytics',
 

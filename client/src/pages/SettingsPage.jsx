@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { platformsAPI, authAPI } from '../api';
+import { platformsAPI, authAPI, resolveAssetUrl } from '../api';
 import useAuthStore from '../store/authStore';
 
 const PLATFORMS = [
@@ -42,11 +42,15 @@ export default function SettingsPage() {
   // Avatar state
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarMsg, setAvatarMsg] = useState({ error: '', success: '' });
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  const resolvedAvatarUrl = resolveAssetUrl(user?.avatar);
 
   useEffect(() => {
     if (user?.username) {
       setUsernameInput(user.username);
     }
+    setAvatarLoadError(false);
   }, [user]);
 
   useEffect(() => {
@@ -254,10 +258,11 @@ export default function SettingsPage() {
                 onClick={() => fileInputRef.current?.click()}
                 title="Click to change profile picture"
               >
-                {user?.avatar ? (
+                {resolvedAvatarUrl && !avatarLoadError ? (
                   <img
-                    src={user.avatar}
+                    src={resolvedAvatarUrl}
                     alt={user.username}
+                    onError={() => setAvatarLoadError(true)}
                     style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                   />
                 ) : (

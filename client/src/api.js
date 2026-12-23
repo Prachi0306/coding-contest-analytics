@@ -1,6 +1,40 @@
 import axios from 'axios';
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || '/api';
+export const API_BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '');
+
+export const getBackendOrigin = () => {
+  if (/^https?:\/\//i.test(API_BASE_URL)) {
+    try {
+      return new URL(API_BASE_URL).origin;
+    } catch {
+      return API_BASE_URL.replace(/\/api\/?$/, '');
+    }
+  }
+  return '';
+};
+
+export const getCalendarIcsUrl = (contestId) => {
+  if (!contestId) return '#';
+  return `${API_BASE_URL}/calendar/${encodeURIComponent(contestId)}`;
+};
+
+export const resolveAssetUrl = (assetUrl) => {
+  if (!assetUrl || typeof assetUrl !== 'string') return '';
+  const trimmed = assetUrl.trim();
+  if (!trimmed) return '';
+  if (
+    trimmed.startsWith('data:image/') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://')
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/')) {
+    const origin = getBackendOrigin();
+    return origin ? `${origin}${trimmed}` : trimmed;
+  }
+  return trimmed;
+};
 
 const api = axios.create({
   baseURL: API_BASE_URL,

@@ -14,7 +14,7 @@ class DataSyncService {
     logger.info('Starting Codeforces contest sync...');
 
     try {
-      const contests = await codeforcesService.getContestList(false);
+      const contests = await codeforcesService.getContestList(false, { forceRefresh: true });
 
       if (!contests || contests.length === 0) {
         logger.warn('No contests returned from Codeforces API');
@@ -394,8 +394,6 @@ class DataSyncService {
         });
         logger.warn(`Sync failed for ${user.username}: ${error.message}`);
       }
-
-      await this._sleep(500);
     }
 
     logger.info('Batch sync complete', {

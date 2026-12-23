@@ -149,6 +149,10 @@ const userSchema = new mongoose.Schema(
       virtuals: true,
       transform(doc, ret) {
         delete ret.password;
+        delete ret.verificationToken;
+        delete ret.verificationTokenExpiresAt;
+        delete ret.verificationAttempts;
+        delete ret.lastVerificationResend;
         delete ret.__v;
         delete ret._id; // optional: remove _id since id is present, but I'll keep it just in case
         return ret;
@@ -158,6 +162,10 @@ const userSchema = new mongoose.Schema(
       virtuals: true,
       transform(doc, ret) {
         delete ret.password;
+        delete ret.verificationToken;
+        delete ret.verificationTokenExpiresAt;
+        delete ret.verificationAttempts;
+        delete ret.lastVerificationResend;
         delete ret.__v;
         return ret;
       },

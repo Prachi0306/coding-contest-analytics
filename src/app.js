@@ -10,10 +10,15 @@ const logger = require('./utils/logger');
 const { notFoundHandler, globalErrorHandler } = require('./middleware/errorHandler');
 
 
-const createApp = () => {
+const createApp = (options = {}) => {
   const app = express();
 
-  app.use(helmet());
+  const trustProxy = options.trustProxy !== undefined ? options.trustProxy : config.trustProxy;
+  app.set('trust proxy', trustProxy);
+
+  app.use(helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+  }));
   app.use(cors({
     origin: config.corsOrigins,
     credentials: true,

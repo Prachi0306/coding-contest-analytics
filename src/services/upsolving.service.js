@@ -476,7 +476,7 @@ class UpsolvingService {
       return { problemsUpserted: 0, submissionsUpserted: 0 };
     }
 
-    const contests = await Contest.find({ platform: data.platform, contestId: { $in: contestIds } });
+    const contests = await Contest.findByPlatformAndIds(data.platform, contestIds, '_id contestId');
 
     const contestMap = {};
     contests.forEach((c) => {
@@ -541,7 +541,9 @@ class UpsolvingService {
     let contest = await Contest.findOne({
       platform: plat,
       contestId: String(externalContestId),
-    });
+    })
+      .select('_id contestId name type phase startTime duration')
+      .lean();
 
     if (contest) {
       const endTime = new Date(contest.startTime.getTime() + (contest.duration * 1000));

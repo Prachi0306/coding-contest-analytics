@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import useAuthStore from '../store/authStore';
-import { platformsAPI, statsAPI, syncAPI } from '../api';
+import { platformsAPI, statsAPI, syncAPI, resolveAssetUrl } from '../api';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts';
 
 const PLATFORM_COLORS = {
@@ -21,6 +21,15 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState('');
+  const [refreshingInBackground, setRefreshingInBackground] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [avatarLoadError, setAvatarLoadError] = useState(false);
+
+  const resolvedAvatarUrl = resolveAssetUrl(user?.avatar);
+
+  useEffect(() => {
+    setAvatarLoadError(false);
+  }, [user?.avatar]);
 
   const [visibleGraphs, setVisibleGraphs] = useState({
     codeforces: true,
@@ -32,25 +41,41 @@ export default function DashboardPage() {
     setVisibleGraphs(prev => ({ ...prev, [platform]: !prev[platform] }));
   };
 
-  const fetchData = async () => {
-    setLoading(true);
+  const fetchData = async (silent = false) => {
+    if (!silent) setLoading(true);
     try {
       const [profRes, leadRes] = await Promise.all([
         platformsAPI.getProfile().catch(() => ({ data: { platforms: [], failedPlatforms: [] } })),
         statsAPI.getLeaderboard({ platform: 'codeforces', limit: 10 }).catch(() => ({ data: {} })),
       ]);
-      
+
       setPlatforms(profRes.data?.platforms || []);
       setFailedPlatforms(profRes.data?.failedPlatforms || []);
       setLeaderboard(leadRes.data?.leaderboard || []);
+      setRefreshingInBackground(Boolean(profRes.data?.refreshing));
+      setLastSyncedAt(profRes.data?.lastSyncedAt || null);
+      return profRes.data;
     } catch (err) {
       console.error('Fetch error:', err);
+      return null;
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   };
 
-  useEffect(() => { fetchData(); }, []);
+  useEffect(() => {
+    let refreshTimer;
+    fetchData().then((data) => {
+      if (data?.refreshing) {
+        refreshTimer = setTimeout(() => {
+          fetchData(true);
+        }, 4000);
+      }
+    });
+    return () => {
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, []);
 
   const handleSync = async () => {
     setSyncing(true);
@@ -131,8 +156,13 @@ export default function DashboardPage() {
         <div className="card" style={{ marginBottom: 'var(--space-xl)', padding: '28px 32px' }}>
           <div className="profile-hero" style={{ marginBottom: 0 }}>
             <div className="profile-avatar" style={{ overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-              {user?.avatar ? (
-                <img src={user.avatar} alt={user.username} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+              {resolvedAvatarUrl && !avatarLoadError ? (
+                <img
+                  src={resolvedAvatarUrl}
+                  alt={user.username}
+                  onError={() => setAvatarLoadError(true)}
+                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                />
               ) : (
                 '👤'
               )}
@@ -164,6 +194,13 @@ export default function DashboardPage() {
         {syncMsg && (
           <div className={`alert ${(/fail|error|timeout|exceeded/i).test(syncMsg) ? 'alert--error' : 'alert--success'}`}>
             {syncMsg}
+          </div>
+        )}
+
+        {refreshingInBackground && !syncMsg && (
+          <div className="alert alert--info" style={{ marginBottom: '20px' }}>
+            ⏳ Refreshing latest platform stats in the background
+            {lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}...
           </div>
         )}
 

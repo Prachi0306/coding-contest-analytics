@@ -1,13 +1,19 @@
 const User = require('../../src/models/User');
+const UserStats = require('../../src/models/UserStats');
 const userRepository = require('../../src/repositories/user.repository');
 const authService = require('../../src/services/auth.service');
 const emailService = require('../../src/services/email.service');
 const dataSyncService = require('../../src/services/dataSync.service');
 const platformController = require('../../src/controllers/platform.controller');
 const platformAggregator = require('../../src/services/platformAggregator.service');
+const redisConfig = require('../../src/config/redis');
 
 describe('CCA-101: Unify handles and platformHandles', () => {
-  afterEach(() => {
+  afterEach(async () => {
+    if (platformController.inFlightBackgroundRefreshes.size > 0) {
+      await Promise.allSettled([...platformController.inFlightBackgroundRefreshes.values()]);
+      platformController.inFlightBackgroundRefreshes.clear();
+    }
     jest.restoreAllMocks();
   });
 
@@ -87,23 +93,46 @@ describe('CCA-101: Unify handles and platformHandles', () => {
       handles: { codeforces: 'signup_cf', leetcode: '' },
       platformHandles: { codeforces: '', leetcode: 'settings_lc', codechef: 'settings_cc' },
     });
-    const aggSpy = jest.spyOn(platformAggregator, 'fetchAllProfiles').mockResolvedValue({
-      platforms: [],
-      failedPlatforms: [],
-      summary: { total: 3, success: 0, failed: 0 },
+    jest.spyOn(redisConfig, 'getRedisConnection').mockReturnValue(null);
+    jest.spyOn(UserStats, 'find').mockReturnValue({
+      sort: jest.fn().mockReturnValue({ lean: jest.fn().mockResolvedValue([]) }),
+    });
+    const singleSpy = jest.spyOn(platformAggregator, 'fetchSingleProfile').mockResolvedValue({
+      status: 'failed',
+      error: 'Mocked offline',
     });
 
-    const resProfile = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-    await platformController.getProfile({ user: { id: 'u1' } }, resProfile, jest.fn());
-
-    expect(aggSpy).toHaveBeenCalledWith({
-      codeforces: 'signup_cf',
-      leetcode: 'settings_lc',
-      codechef: 'settings_cc',
+    const resProfile = await new Promise((resolve, reject) => {
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn(() => resolve(res)),
+      };
+      platformController.getProfile({ user: { id: 'u1' } }, res, reject);
     });
 
-    const resStatus = { status: jest.fn().mockReturnThis(), json: jest.fn() };
-    await platformController.getConnectionStatus({ user: { id: 'u1' } }, resStatus, jest.fn());
+    expect(resProfile.json).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          platforms: expect.arrayContaining([
+            expect.objectContaining({ platform: 'codeforces', handle: 'signup_cf' }),
+            expect.objectContaining({ platform: 'leetcode', handle: 'settings_lc' }),
+            expect.objectContaining({ platform: 'codechef', handle: 'settings_cc' }),
+          ]),
+        }),
+      })
+    );
+    await Promise.allSettled([...platformController.inFlightBackgroundRefreshes.values()]);
+    expect(singleSpy).toHaveBeenCalledWith('codeforces', 'signup_cf');
+    expect(singleSpy).toHaveBeenCalledWith('leetcode', 'settings_lc');
+    expect(singleSpy).toHaveBeenCalledWith('codechef', 'settings_cc');
+
+    const resStatus = await new Promise((resolve, reject) => {
+      const res = {
+        status: jest.fn().mockReturnThis(),
+        json: jest.fn(() => resolve(res)),
+      };
+      platformController.getConnectionStatus({ user: { id: 'u1' } }, res, reject);
+    });
 
     expect(resStatus.json).toHaveBeenCalledWith(
       expect.objectContaining({

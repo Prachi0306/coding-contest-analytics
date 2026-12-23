@@ -52,7 +52,10 @@ const shutdownJobSystem = async () => {
   }
 };
 
+const isJobSystemActive = () => initialized;
+
 module.exports = {
   initJobSystem,
   shutdownJobSystem,
+  isJobSystemActive,
 };

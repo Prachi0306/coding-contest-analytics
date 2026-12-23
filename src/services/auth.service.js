@@ -279,37 +279,62 @@ class AuthService {
       throw AppError.badRequest('Valid avatar data or URL is required');
     }
 
-    const fs = require('fs');
-    const path = require('path');
+    const trimmed = avatarData.trim();
+    let avatarUrl = trimmed;
 
-    let avatarUrl = avatarData.trim();
-
-    if (avatarUrl.startsWith('data:image/')) {
-      const matches = avatarUrl.match(/^data:image\/(png|jpeg|jpg|webp);base64,(.+)$/i);
+    if (/^data:image\//i.test(trimmed)) {
+      const matches = trimmed.match(/^data:image\/(png|jpeg|jpg|webp);base64,([A-Za-z0-9+/=\s]+)$/i);
       if (!matches) {
         throw AppError.badRequest('Invalid image format. Allowed formats: JPG, JPEG, PNG, WebP');
       }
 
-      const ext = matches[1].toLowerCase() === 'jpeg' ? 'jpg' : matches[1].toLowerCase();
-      const base64Data = matches[2];
-      const buffer = Buffer.from(base64Data, 'base64');
+      const rawFormat = matches[1].toLowerCase();
+      const normalizedMime = rawFormat === 'jpg' ? 'jpeg' : rawFormat;
+      const cleanBase64 = matches[2].replace(/\s+/g, '');
+      const buffer = Buffer.from(cleanBase64, 'base64');
+
+      if (!buffer || buffer.length === 0) {
+        throw AppError.badRequest('Invalid image data');
+      }
 
       const MAX_SIZE = 5 * 1024 * 1024; // 5MB
       if (buffer.length > MAX_SIZE) {
         throw AppError.badRequest('Image size exceeds the maximum limit of 5MB');
       }
 
-      const uploadsDir = path.resolve(__dirname, '../../uploads/avatars');
-      if (!fs.existsSync(uploadsDir)) {
-        fs.mkdirSync(uploadsDir, { recursive: true });
+      const isPng = buffer.length >= 4 &&
+        buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4E && buffer[3] === 0x47;
+      const isJpeg = buffer.length >= 3 &&
+        buffer[0] === 0xFF && buffer[1] === 0xD8 && buffer[2] === 0xFF;
+      const isWebp = buffer.length >= 12 &&
+        buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+        buffer.subarray(8, 12).toString('ascii') === 'WEBP';
+
+      const validMagic =
+        (normalizedMime === 'png' && isPng) ||
+        (normalizedMime === 'jpeg' && isJpeg) ||
+        (normalizedMime === 'webp' && isWebp);
+
+      if (!validMagic) {
+        throw AppError.badRequest('Image content does not match the declared format');
       }
 
-      const fileName = `avatar-${userId}-${Date.now()}.${ext}`;
-      const filePath = path.join(uploadsDir, fileName);
-
-      fs.writeFileSync(filePath, buffer);
-      avatarUrl = `/uploads/avatars/${fileName}`;
-    } else if (!avatarUrl.startsWith('http://') && !avatarUrl.startsWith('https://') && !avatarUrl.startsWith('/uploads/')) {
+      // Persist inline data URL in MongoDB so avatars survive ephemeral container restarts
+      avatarUrl = `data:image/${normalizedMime};base64,${cleanBase64}`;
+    } else if (/^https?:\/\//i.test(trimmed)) {
+      let parsed;
+      try {
+        parsed = new URL(trimmed);
+      } catch {
+        throw AppError.badRequest('Invalid image URL or image format');
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        throw AppError.badRequest('Invalid image URL or image format');
+      }
+      avatarUrl = parsed.toString();
+    } else if (trimmed.startsWith('/uploads/') && !trimmed.includes('..')) {
+      avatarUrl = trimmed;
+    } else {
       throw AppError.badRequest('Invalid image URL or image format');
     }
 
@@ -318,7 +343,9 @@ class AuthService {
       throw AppError.notFound('User not found');
     }
 
-    logger.info(`Avatar updated for user ${userId}: ${avatarUrl}`);
+    logger.info(
+      `Avatar updated for user ${userId}: ${avatarUrl.startsWith('data:') ? 'data:image (inline)' : avatarUrl}`
+    );
     return updatedUser.toJSON();
   }
 }

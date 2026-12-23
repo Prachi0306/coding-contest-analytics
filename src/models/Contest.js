@@ -83,6 +83,8 @@ const contestSchema = new mongoose.Schema(
 
 contestSchema.index({ platform: 1, contestId: 1 }, { unique: true });
 
+contestSchema.index({ platform: 1, phase: 1, startTime: -1 });
+
 contestSchema.index({ platform: 1, startTime: -1 });
 
 contestSchema.index({ name: 'text' });
@@ -100,6 +102,34 @@ contestSchema.pre('save', function (next) {
 
 contestSchema.statics.findByPlatformAndId = function (platform, contestId) {
   return this.findOne({ platform: platform.toLowerCase(), contestId: String(contestId) });
+};
+
+
+contestSchema.statics.findByPlatformAndIds = function (platform, contestIds = [], projection = '_id contestId name startTime duration phase type') {
+  if (!platform || !Array.isArray(contestIds) || contestIds.length === 0) {
+    return Promise.resolve([]);
+  }
+  const uniqueIds = [
+    ...new Set(
+      contestIds
+        .filter((id) => id !== undefined && id !== null && String(id).trim() !== '')
+        .map((id) => String(id).trim())
+    ),
+  ];
+  if (uniqueIds.length === 0) {
+    return Promise.resolve([]);
+  }
+  let query = this.find({
+    platform: String(platform).toLowerCase().trim(),
+    contestId: { $in: uniqueIds },
+  });
+  if (query && typeof query.select === 'function') {
+    query = query.select(projection);
+  }
+  if (query && typeof query.lean === 'function') {
+    return query.lean();
+  }
+  return query;
 };
 
 

@@ -66,8 +66,11 @@ const globalErrorHandler = (err, req, res, next) => {
   else if (err.name === 'TokenExpiredError') error = handleJWTExpiredError();
 
   const statusCode = error.statusCode || 500;
-  const message = error.message || 'Internal Server Error';
   const isOperational = error.isOperational !== undefined ? error.isOperational : false;
+  const message =
+    statusCode >= 500 && !isOperational && process.env.NODE_ENV !== 'development'
+      ? 'Internal Server Error'
+      : error.message || 'Internal Server Error';
 
   if (statusCode >= 500) {
     logger.error(`${statusCode} - ${message}`, {
