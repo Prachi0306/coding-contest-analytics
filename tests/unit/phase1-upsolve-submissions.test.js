@@ -301,4 +301,87 @@ describe('CCA-103 & CCA-104: Submission Multi-User Index & Manual Upsolve Overri
     expect(JSON.stringify(pipeline)).toContain('$contest.startTime');
     expect(JSON.stringify(pipeline)).toContain('$contest.duration');
   });
+
+  it('handles concurrent identical externalSubmissionId E11000 safely while never swallowing userId_1_contestId_1_problemId_1 errors', async () => {
+    const extDupErr = Object.assign(
+      new Error('E11000 duplicate key error collection: submissions index: userId_1_externalSubmissionId_1_contestId_1 dup key'),
+      {
+        code: 11000,
+        writeErrors: [
+          {
+            code: 11000,
+            index: 1,
+            errmsg: 'E11000 duplicate key error collection: test.submissions index: userId_1_externalSubmissionId_1_contestId_1 dup key',
+          },
+        ],
+        result: { upsertedCount: 1, modifiedCount: 0, matchedCount: 0 },
+      }
+    );
+
+    const bulkSpy = jest
+      .spyOn(Submission, 'bulkWrite')
+      .mockRejectedValueOnce(extDupErr)
+      .mockResolvedValueOnce({ upsertedCount: 0, modifiedCount: 1, matchedCount: 1 });
+
+    const res = await upsolvingService.persistExternalSubmissions('userRace', [
+      {
+        internalContestId: 'contest1',
+        submissionId: 1001,
+        problem: { index: 'A' },
+        verdict: 'WRONG_ANSWER',
+        participantType: 'CONTESTANT',
+        timestamp: '2025-01-10T10:00:00.000Z',
+      },
+      {
+        internalContestId: 'contest1',
+        submissionId: 1002,
+        problem: { index: 'A' },
+        verdict: 'OK',
+        participantType: 'CONTESTANT',
+        timestamp: '2025-01-10T10:05:00.000Z',
+      },
+    ]);
+
+    expect(bulkSpy).toHaveBeenCalledTimes(2);
+    expect(bulkSpy.mock.calls[1][0]).toHaveLength(1);
+    expect(bulkSpy.mock.calls[1][0][0].updateOne.filter.externalSubmissionId).toBe('1002');
+    expect(res).toMatchObject({ upsertedCount: 1, modifiedCount: 1 });
+
+    // Must NOT swallow legacy unique problem index E11000
+    const problemIdxErr = Object.assign(
+      new Error('E11000 duplicate key error collection: submissions index: userId_1_contestId_1_problemId_1 dup key'),
+      {
+        code: 11000,
+        writeErrors: [
+          {
+            code: 11000,
+            index: 1,
+            errmsg: 'E11000 duplicate key error collection: test.submissions index: userId_1_contestId_1_problemId_1 dup key',
+          },
+        ],
+      }
+    );
+    bulkSpy.mockRejectedValueOnce(problemIdxErr);
+
+    await expect(
+      upsolvingService.persistExternalSubmissions('userRace', [
+        {
+          internalContestId: 'contest1',
+          submissionId: 2001,
+          problem: { index: 'B' },
+          verdict: 'WRONG_ANSWER',
+          participantType: 'CONTESTANT',
+          timestamp: '2025-01-10T10:00:00.000Z',
+        },
+        {
+          internalContestId: 'contest1',
+          submissionId: 2002,
+          problem: { index: 'B' },
+          verdict: 'OK',
+          participantType: 'CONTESTANT',
+          timestamp: '2025-01-10T10:05:00.000Z',
+        },
+      ])
+    ).rejects.toThrow(/userId_1_contestId_1_problemId_1/);
+  });
 });

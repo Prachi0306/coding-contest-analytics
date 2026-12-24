@@ -150,11 +150,35 @@ describe('Milestone 2 Track 3: Dashboard Reliability, Retry Safety & Sync Lifecy
       // Attempt 2 of 3 succeeds -> marks 'success'
       recordStateSpy.mockClear();
       clearCacheSpy.mockClear();
+      const clearLeaderboardSpy = jest
+        .spyOn(cacheMiddleware, 'clearLeaderboardCache')
+        .mockResolvedValue();
+      const persistStatsSpy = jest
+        .spyOn(dataSyncService, 'persistPlatformStats')
+        .mockResolvedValue(1);
+      const persistUpsolveSpy = jest
+        .spyOn(upsolvingService, 'persistSyncedSubmissions')
+        .mockResolvedValue({ problemsUpserted: 1, submissionsUpserted: 2 });
       jest.spyOn(platformAggregator, 'fetchSingleProfile').mockResolvedValueOnce({
         platform: 'codeforces',
         status: 'success',
         contests: [{ contestId: '1', timestamp: new Date() }],
-        submissions: [],
+        submissions: [
+          {
+            submissionId: '11',
+            contestId: '1',
+            problem: { contestId: '1', index: 'A' },
+            verdict: 'WRONG_ANSWER',
+            timestamp: new Date(),
+          },
+          {
+            submissionId: '12',
+            contestId: '1',
+            problem: { contestId: '1', index: 'A' },
+            verdict: 'OK',
+            timestamp: new Date(),
+          },
+        ],
       });
       await capturedWorkerProcessors['sync-codeforces']({
         id: 'job-retry',
@@ -162,12 +186,16 @@ describe('Milestone 2 Track 3: Dashboard Reliability, Retry Safety & Sync Lifecy
         opts: { attempts: 3 },
         data: { userId: 'u1', handle: 'cf1' },
       });
+      expect(persistStatsSpy).toHaveBeenCalledTimes(1);
+      expect(persistUpsolveSpy).toHaveBeenCalledTimes(1);
       expect(recordStateSpy).toHaveBeenCalledWith(
         'u1',
         'codeforces',
         'success',
         expect.objectContaining({ startedAt: expect.any(Date) })
       );
+      expect(clearCacheSpy).toHaveBeenCalledWith('u1');
+      expect(clearLeaderboardSpy).toHaveBeenCalledTimes(1);
 
       // Final Attempt 3 of 3 fails (attemptsMade: 2, opts.attempts: 3) -> terminal 'failed'
       recordStateSpy.mockClear();

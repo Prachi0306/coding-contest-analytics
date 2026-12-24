@@ -389,12 +389,12 @@ export default function DashboardPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
               {userRank > 0 ? (
                 <div className="profile-rank">
-                  <div className="rank-label">CF Global Rank</div>
+                  <div className="rank-label">Leaderboard Rank</div>
                   <div className="rank-number">#{userRank}</div>
                 </div>
               ) : leaderboardError ? (
                 <div className="profile-rank">
-                  <div className="rank-label">CF Rank</div>
+                  <div className="rank-label">Leaderboard Rank</div>
                   <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Unavailable</div>
                 </div>
               ) : null}

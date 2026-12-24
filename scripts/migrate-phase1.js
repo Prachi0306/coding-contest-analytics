@@ -11,6 +11,8 @@ const { EJSON } = mongoose.mongo.BSON;
 
 const SUBMISSION_UNIQUE_INDEX_NAME = 'userId_1_externalSubmissionId_1_contestId_1';
 const LEGACY_SUBMISSION_INDEX_NAME = 'externalSubmissionId_1_contestId_1';
+const PROBLEM_SUBMISSION_INDEX_NAME = 'userId_1_contestId_1_problemId_1';
+const PROBLEM_SUBMISSION_INDEX_KEYS = { userId: 1, contestId: 1, problemId: 1 };
 const SUBMISSION_UNIQUE_INDEX_KEYS = { userId: 1, externalSubmissionId: 1, contestId: 1 };
 const SUBMISSION_UNIQUE_INDEX_OPTIONS = {
   name: SUBMISSION_UNIQUE_INDEX_NAME,
@@ -19,6 +21,23 @@ const SUBMISSION_UNIQUE_INDEX_OPTIONS = {
     externalSubmissionId: { $exists: true, $type: 'string', $gt: '' },
   },
 };
+
+function findProblemIndex(indexes = []) {
+  return indexes.find((idx) => {
+    if (!idx) return false;
+    if (idx.name === PROBLEM_SUBMISSION_INDEX_NAME) return true;
+    const keys = idx.key && typeof idx.key === 'object' ? Object.entries(idx.key) : [];
+    return (
+      keys.length === 3 &&
+      keys[0][0] === 'userId' &&
+      keys[0][1] === 1 &&
+      keys[1][0] === 'contestId' &&
+      keys[1][1] === 1 &&
+      keys[2][0] === 'problemId' &&
+      keys[2][1] === 1
+    );
+  }) || null;
+}
 
 function writeBackupFile(backupDir, name, records) {
   if (!records || records.length === 0) return null;
@@ -199,6 +218,9 @@ async function migrateSubmissionsAndIndexes({
   const indexesBefore = await SubmissionModel.collection.indexes();
   const hasNewIndexBefore = indexesBefore.some((idx) => idx.name === SUBMISSION_UNIQUE_INDEX_NAME);
   const hasLegacyIndexBefore = indexesBefore.some((idx) => idx.name === LEGACY_SUBMISSION_INDEX_NAME);
+  const problemIndexBefore = findProblemIndex(indexesBefore);
+  const hasLegacyProblemIndexBefore = Boolean(problemIndexBefore);
+  const hasUniqueProblemIndexBefore = Boolean(problemIndexBefore && problemIndexBefore.unique === true);
 
   let backupFile = null;
   let emptyIdsCleaned = 0;
@@ -207,6 +229,9 @@ async function migrateSubmissionsAndIndexes({
   let createdNewIndex = false;
   let verifiedNewIndex = hasNewIndexBefore;
   let droppedLegacyIndex = false;
+  let droppedUniqueProblemIndex = false;
+  let recreatedNonUniqueProblemIndex = false;
+  let verifiedNonUniqueProblemIndex = Boolean(problemIndexBefore && problemIndexBefore.unique !== true);
 
   // Clean empty-string externalSubmissionId before creating unique index
   if (!dryRun && emptyIdDocs.length > 0) {
@@ -217,7 +242,7 @@ async function migrateSubmissionsAndIndexes({
     emptyIdsCleaned = res.modifiedCount || 0;
   }
 
-  // 3. Explicit index creation & verification BEFORE dropping legacy index (never blanket syncIndexes)
+  // 3. Explicit index creation & verification BEFORE dropping legacy indexes (never blanket syncIndexes)
   if (!dryRun) {
     if (!hasNewIndexBefore) {
       await SubmissionModel.collection.createIndex(
@@ -241,6 +266,25 @@ async function migrateSubmissionsAndIndexes({
     if (hasLegacyIndexBefore) {
       await SubmissionModel.collection.dropIndex(LEGACY_SUBMISSION_INDEX_NAME);
       droppedLegacyIndex = true;
+    }
+
+    if (hasUniqueProblemIndexBefore && problemIndexBefore?.name) {
+      await SubmissionModel.collection.dropIndex(problemIndexBefore.name);
+      droppedUniqueProblemIndex = true;
+
+      await SubmissionModel.collection.createIndex(PROBLEM_SUBMISSION_INDEX_KEYS, {
+        name: PROBLEM_SUBMISSION_INDEX_NAME,
+      });
+      recreatedNonUniqueProblemIndex = true;
+
+      const refreshedProblemIndexes = await SubmissionModel.collection.indexes();
+      const recreatedProblemIndex = findProblemIndex(refreshedProblemIndexes);
+      if (!recreatedProblemIndex || recreatedProblemIndex.unique === true) {
+        throw new Error(
+          `Verification failed: index ${PROBLEM_SUBMISSION_INDEX_NAME} could not be recreated as non-unique`
+        );
+      }
+      verifiedNonUniqueProblemIndex = true;
     }
   }
 
@@ -323,7 +367,7 @@ async function migrateSubmissionsAndIndexes({
   }
 
   logger.info(
-    `[Migration:Submissions] emptyIdsFound=${emptyIdDocs.length}, duplicateGroups=${duplicateGroups.length}, hasNewIndex=${hasNewIndexBefore}, hasLegacyIndex=${hasLegacyIndexBefore}, createdNewIndex=${createdNewIndex}, droppedLegacyIndex=${droppedLegacyIndex}, legacyFound=${legacyDocs.length}, legacyMigrated=${legacyMigrated}, manualDupGroups=${duplicateManualGroups.length}, dryRun=${dryRun}`
+    `[Migration:Submissions] emptyIdsFound=${emptyIdDocs.length}, duplicateGroups=${duplicateGroups.length}, hasNewIndex=${hasNewIndexBefore}, hasLegacyIndex=${hasLegacyIndexBefore}, hasUniqueProblemIndex=${hasUniqueProblemIndexBefore}, createdNewIndex=${createdNewIndex}, droppedLegacyIndex=${droppedLegacyIndex}, droppedUniqueProblemIndex=${droppedUniqueProblemIndex}, recreatedNonUniqueProblemIndex=${recreatedNonUniqueProblemIndex}, legacyFound=${legacyDocs.length}, legacyMigrated=${legacyMigrated}, manualDupGroups=${duplicateManualGroups.length}, dryRun=${dryRun}`
   );
 
   return {
@@ -332,9 +376,15 @@ async function migrateSubmissionsAndIndexes({
     duplicateGroupsFound: duplicateGroups.length,
     hasNewIndexBefore,
     hasLegacyIndexBefore,
+    hasLegacyProblemIndexBefore,
+    hasUniqueProblemIndexBefore,
+    legacyUniqueProblemIndexName: hasUniqueProblemIndexBefore ? problemIndexBefore.name : null,
     createdNewIndex,
     verifiedNewIndex,
     droppedLegacyIndex,
+    droppedUniqueProblemIndex,
+    recreatedNonUniqueProblemIndex,
+    verifiedNonUniqueProblemIndex,
     legacyFound: legacyDocs.length,
     migrated: legacyMigrated,
     manualDuplicateGroupsFound: duplicateManualGroups.length,
@@ -407,9 +457,13 @@ async function runPreflightChecks({
 
   const hasNewIndexBefore = Boolean(existingNewIndex);
   const hasLegacyIndexBefore = indexesBefore.some((idx) => idx.name === LEGACY_SUBMISSION_INDEX_NAME);
+  const problemIndexBefore = findProblemIndex(indexesBefore);
+  const hasLegacyProblemIndexBefore = Boolean(problemIndexBefore);
+  const hasUniqueProblemIndexBefore = Boolean(problemIndexBefore && problemIndexBefore.unique === true);
+  const legacyUniqueProblemIndexName = hasUniqueProblemIndexBefore ? problemIndexBefore.name : null;
 
   logger.info(
-    `[Migration:Preflight] OK (emptyIds=${emptyIdDocs.length}, duplicateGroups=0, hasNewIndex=${hasNewIndexBefore}, hasLegacyIndex=${hasLegacyIndexBefore})`
+    `[Migration:Preflight] OK (emptyIds=${emptyIdDocs.length}, duplicateGroups=0, hasNewIndex=${hasNewIndexBefore}, hasLegacyIndex=${hasLegacyIndexBefore}, hasLegacyProblemIndex=${hasLegacyProblemIndexBefore}, hasUniqueProblemIndex=${hasUniqueProblemIndexBefore})`
   );
 
   return {
@@ -418,6 +472,9 @@ async function runPreflightChecks({
     indexesBefore,
     hasNewIndexBefore,
     hasLegacyIndexBefore,
+    hasLegacyProblemIndexBefore,
+    hasUniqueProblemIndexBefore,
+    legacyUniqueProblemIndexName,
   };
 }
 
@@ -457,6 +514,9 @@ async function runPhase1Migration({
       duplicateGroupsFound: preflight.duplicateGroups.length,
       hasNewIndexBefore: preflight.hasNewIndexBefore,
       hasLegacyIndexBefore: preflight.hasLegacyIndexBefore,
+      hasLegacyProblemIndexBefore: preflight.hasLegacyProblemIndexBefore,
+      hasUniqueProblemIndexBefore: preflight.hasUniqueProblemIndexBefore,
+      legacyUniqueProblemIndexName: preflight.legacyUniqueProblemIndexName,
     },
     users: userResult,
     userStats: statsResult,
@@ -490,6 +550,7 @@ if (require.main === module) {
 module.exports = {
   SUBMISSION_UNIQUE_INDEX_NAME,
   LEGACY_SUBMISSION_INDEX_NAME,
+  PROBLEM_SUBMISSION_INDEX_NAME,
   runPreflightChecks,
   runPhase1Migration,
   migrateUserHandles,

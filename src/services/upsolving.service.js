@@ -846,55 +846,90 @@ class UpsolvingService {
     }
 
     const normalizedHandle = typeof handle === 'string' ? handle.trim().toLowerCase() : '';
+    const dedupedOpsMap = new Map();
 
-    const submissionOps = submissionsWithInternalContestId
-      .map((sub) => {
-        if (!sub || !sub.internalContestId || !sub.submissionId || !sub.problem?.index) {
-          return null;
-        }
+    for (const sub of submissionsWithInternalContestId) {
+      if (!sub || !sub.internalContestId || !sub.submissionId || !sub.problem?.index) {
+        continue;
+      }
 
-        const extId = String(sub.submissionId).trim();
-        if (!extId || extId === 'undefined' || extId === 'null') return null;
+      const extId = String(sub.submissionId).trim();
+      if (!extId || extId === 'undefined' || extId === 'null') continue;
 
-        const parsedTs = sub.timestamp ? new Date(sub.timestamp) : new Date();
-        if (Number.isNaN(parsedTs.getTime())) return null;
+      const parsedTs = sub.timestamp ? new Date(sub.timestamp) : new Date();
+      if (Number.isNaN(parsedTs.getTime())) continue;
 
-        const setFields = {
-          userId,
-          contestId: sub.internalContestId,
-          externalSubmissionId: extId,
-          problemId: String(sub.problem.index),
-          verdict: sub.verdict || 'UNKNOWN',
-          platform: sub.platform || 'codeforces',
-          attributionSource: 'verified-sync',
-          isDuringContest: ['CONTESTANT', 'OUT_OF_COMPETITION', 'VIRTUAL'].includes(sub.participantType),
-          timestamp: parsedTs,
-        };
-        if (normalizedHandle) {
-          setFields.handle = normalizedHandle;
-        }
+      const setFields = {
+        userId,
+        contestId: sub.internalContestId,
+        externalSubmissionId: extId,
+        problemId: String(sub.problem.index),
+        verdict: sub.verdict || 'UNKNOWN',
+        platform: sub.platform || 'codeforces',
+        attributionSource: 'verified-sync',
+        isDuringContest: ['CONTESTANT', 'OUT_OF_COMPETITION', 'VIRTUAL'].includes(sub.participantType),
+        timestamp: parsedTs,
+      };
+      if (normalizedHandle) {
+        setFields.handle = normalizedHandle;
+      }
 
-        return {
-          updateOne: {
-            filter: {
-              userId,
-              contestId: sub.internalContestId,
-              externalSubmissionId: extId,
-            },
-            update: {
-              $set: setFields,
-            },
-            upsert: true,
+      const opKey = `${String(userId)}:${String(sub.internalContestId)}:${extId}`;
+      dedupedOpsMap.set(opKey, {
+        updateOne: {
+          filter: {
+            userId,
+            contestId: sub.internalContestId,
+            externalSubmissionId: extId,
           },
-        };
-      })
-      .filter(Boolean);
+          update: {
+            $set: setFields,
+          },
+          upsert: true,
+        },
+      });
+    }
 
+    const submissionOps = Array.from(dedupedOpsMap.values());
     if (submissionOps.length === 0) {
       return { upsertedCount: 0, modifiedCount: 0 };
     }
 
-    return Submission.bulkWrite(submissionOps, { ordered: false });
+    try {
+      return await Submission.bulkWrite(submissionOps, { ordered: false });
+    } catch (err) {
+      const rawWriteErrors = Array.isArray(err?.writeErrors)
+        ? err.writeErrors
+        : (err?.code === 11000 ? [err] : null);
+
+      const isExternalIdDuplicateError = (writeErr) => {
+        if (!writeErr || writeErr.code !== 11000) return false;
+        const msg = String(writeErr.errmsg || writeErr.message || '');
+        if (/userId_1_contestId_1_problemId_1/i.test(msg)) return false;
+        return /userId_1_externalSubmissionId_1_contestId_1|externalSubmissionId/i.test(msg);
+      };
+
+      // Only retry E11000 errors scoped to concurrent identical externalSubmissionId upserts
+      if (rawWriteErrors && rawWriteErrors.length > 0 && rawWriteErrors.every(isExternalIdDuplicateError)) {
+        const retryOps = [];
+        for (const writeErr of rawWriteErrors) {
+          const idx = typeof writeErr?.index === 'number' ? writeErr.index : -1;
+          if (idx >= 0 && submissionOps[idx]) {
+            retryOps.push(submissionOps[idx]);
+          }
+        }
+        const opsToRetry = retryOps.length > 0 ? retryOps : submissionOps;
+        const retryResult = await Submission.bulkWrite(opsToRetry, { ordered: false });
+        const baseRes = err?.result || {};
+        return {
+          upsertedCount: (baseRes.upsertedCount || baseRes.nUpserted || 0) + (retryResult?.upsertedCount || 0),
+          modifiedCount: (baseRes.modifiedCount || baseRes.nModified || 0) + (retryResult?.modifiedCount || 0),
+          matchedCount: (baseRes.matchedCount || baseRes.nMatched || 0) + (retryResult?.matchedCount || 0),
+        };
+      }
+
+      throw err;
+    }
   }
 
   async persistSyncedSubmissions(userId, data) {

@@ -11,6 +11,7 @@ const upsolvingService = require('../../src/services/upsolving.service');
 const {
   SUBMISSION_UNIQUE_INDEX_NAME,
   LEGACY_SUBMISSION_INDEX_NAME,
+  PROBLEM_SUBMISSION_INDEX_NAME,
   runPhase1Migration,
   restoreFromBackup,
 } = require('../../scripts/migrate-phase1');
@@ -567,5 +568,128 @@ describeMongo('Phase 1 MongoDB-Backed Integration Tests', () => {
     // Restore Submission schema index for clean state
     await Submission.deleteMany({});
     await Submission.createIndexes();
+  });
+
+  it('repairs legacy unique userId_1_contestId_1_problemId_1 index, preserves all docs, syncs WA+OK+manual & concurrent upserts cleanly', async () => {
+    const userId = new mongoose.Types.ObjectId();
+    const contest = await Contest.create({
+      platform: 'codeforces',
+      contestId: '2200',
+      name: 'CF Legacy Problem Index Repair Round',
+      startTime: new Date('2025-02-01T10:00:00Z'),
+      duration: 7200,
+    });
+    const problem = await Problem.create({
+      contestId: contest._id,
+      problemId: 'A',
+      name: 'Problem A',
+      index: 'A',
+      platform: 'codeforces',
+    });
+
+    // Seed pre-existing manual + external submission data before repairing legacy unique problem index
+    await Submission.collection.insertOne({
+      _id: new mongoose.Types.ObjectId(),
+      userId,
+      contestId: contest._id,
+      problemId: 'A',
+      externalSubmissionId: '5001',
+      verdict: 'WRONG_ANSWER',
+      platform: 'codeforces',
+      isDuringContest: true,
+      timestamp: new Date('2025-02-01T10:15:00Z'),
+    });
+
+    // Simulate legacy MongoDB state: unique userId_1_contestId_1_problemId_1
+    const idxBefore = await Submission.collection.indexes();
+    if (idxBefore.some((i) => i.name === PROBLEM_SUBMISSION_INDEX_NAME)) {
+      await Submission.collection.dropIndex(PROBLEM_SUBMISSION_INDEX_NAME);
+    }
+    await Submission.collection.createIndex(
+      { userId: 1, contestId: 1, problemId: 1 },
+      { name: PROBLEM_SUBMISSION_INDEX_NAME, unique: true }
+    );
+
+    // Dry-run detects unique problem index without touching DB
+    const quietLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+    const dryReport = await runPhase1Migration({
+      dryRun: true,
+      backupDir: tempBackupDir,
+      logger: quietLogger,
+    });
+    expect(dryReport.preflight.hasUniqueProblemIndexBefore).toBe(true);
+    const indexesAfterDry = await Submission.collection.indexes();
+    expect(indexesAfterDry.find((i) => i.name === PROBLEM_SUBMISSION_INDEX_NAME).unique).toBe(true);
+    expect(await Submission.countDocuments({ userId })).toBe(1);
+
+    // Apply repairs unique -> non-unique cleanly and preserves existing docs
+    const applyReport = await runPhase1Migration({
+      dryRun: false,
+      backupDir: tempBackupDir,
+      logger: quietLogger,
+    });
+    expect(applyReport.submissions.droppedUniqueProblemIndex).toBe(true);
+    expect(applyReport.submissions.recreatedNonUniqueProblemIndex).toBe(true);
+    expect(applyReport.submissions.verifiedNonUniqueProblemIndex).toBe(true);
+
+    const indexesAfterApply = await Submission.collection.indexes();
+    expect(indexesAfterApply.find((i) => i.name === SUBMISSION_UNIQUE_INDEX_NAME).unique).toBe(true);
+    const repairedProblemIdx = indexesAfterApply.find((i) => i.name === PROBLEM_SUBMISSION_INDEX_NAME);
+    expect(repairedProblemIdx).toBeDefined();
+    expect(repairedProblemIdx.unique).toBeFalsy();
+
+    // Idempotent second run
+    const secondApply = await runPhase1Migration({
+      dryRun: false,
+      backupDir: tempBackupDir,
+      logger: quietLogger,
+    });
+    expect(secondApply.preflight.hasUniqueProblemIndexBefore).toBe(false);
+    expect(secondApply.submissions.droppedUniqueProblemIndex).toBe(false);
+
+    // Now persistSyncedSubmissions stores WA + OK + manual override for same problem, including concurrent identical upserts
+    const syncPayload = {
+      platform: 'codeforces',
+      handle: 'cf_handle',
+      submissions: [
+        {
+          submissionId: '5001',
+          contestId: '2200',
+          problem: { contestId: '2200', index: 'A', name: problem.name },
+          verdict: 'WRONG_ANSWER',
+          participantType: 'CONTESTANT',
+          timestamp: '2025-02-01T10:15:00.000Z',
+        },
+        {
+          submissionId: '5002',
+          contestId: '2200',
+          problem: { contestId: '2200', index: 'A', name: problem.name },
+          verdict: 'OK',
+          participantType: 'PRACTICE',
+          timestamp: '2025-02-02T10:15:00.000Z',
+        },
+      ],
+    };
+
+    const [syncA, syncB] = await Promise.all([
+      upsolvingService.persistSyncedSubmissions(userId, syncPayload),
+      upsolvingService.persistSyncedSubmissions(userId, syncPayload),
+    ]);
+    expect(syncA.submissionsUpserted + syncB.submissionsUpserted).toBeGreaterThanOrEqual(1);
+
+    // Add manual override on top of external WA + OK without losing external submissions
+    await upsolvingService.updateSolveStatus(userId, contest._id, 'A', 'unsolved', false);
+    let upsolveList = await upsolvingService.getUpsolveList(userId, contest._id, { activeHandle: 'cf_handle' });
+    expect(upsolveList.unsolved.map((p) => p.problemId)).toEqual(['A']);
+    expect(upsolveList.unsolved[0].attempts).toBe(2);
+
+    // Toggle back to solved and verify attempts === 2 and all 3 docs (2 ext + 1 manual) preserved
+    await upsolvingService.updateSolveStatus(userId, contest._id, 'A', 'solved', false);
+    upsolveList = await upsolvingService.getUpsolveList(userId, contest._id, { activeHandle: 'cf_handle' });
+    expect(upsolveList.upsolvedAfter.map((p) => p.problemId)).toEqual(['A']);
+    expect(upsolveList.upsolvedAfter[0].attempts).toBe(2);
+
+    const allDocs = await Submission.find({ userId, contestId: contest._id, problemId: 'A' }).lean();
+    expect(allDocs).toHaveLength(3);
   });
 });

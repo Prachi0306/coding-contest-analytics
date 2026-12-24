@@ -5,6 +5,7 @@ const mongoose = require('mongoose');
 const {
   SUBMISSION_UNIQUE_INDEX_NAME,
   LEGACY_SUBMISSION_INDEX_NAME,
+  PROBLEM_SUBMISSION_INDEX_NAME,
   runPhase1Migration,
   restoreFromBackup,
 } = require('../../scripts/migrate-phase1');
@@ -26,6 +27,7 @@ describe('Phase 1 Migration Safety: Scope, Dry-Run Details, EJSON Backup/Restore
     failIndexVerification = false,
     withDuplicateExternalIds = false,
     withEmptyExternalId = true,
+    withLegacyUniqueProblemIndex = false,
   } = {}) {
     const uid1 = new mongoose.Types.ObjectId();
     const uid2 = new mongoose.Types.ObjectId();
@@ -65,6 +67,13 @@ describe('Phase 1 Migration Safety: Scope, Dry-Run Details, EJSON Backup/Restore
       { name: LEGACY_SUBMISSION_INDEX_NAME, unique: true },
       { name: 'custom_prod_idx_1' },
     ];
+    if (withLegacyUniqueProblemIndex) {
+      indexes.push({
+        name: PROBLEM_SUBMISSION_INDEX_NAME,
+        key: { userId: 1, contestId: 1, problemId: 1 },
+        unique: true,
+      });
+    }
 
     const makeFind = (arr, predicate) => {
       const matched = arr.filter(predicate);
@@ -120,9 +129,13 @@ describe('Phase 1 Migration Safety: Scope, Dry-Run Details, EJSON Backup/Restore
     const SubmissionModel = {
       collection: {
         indexes: jest.fn(async () => indexes),
-        createIndex: jest.fn(async (_keys, opts) => {
+        createIndex: jest.fn(async (keys, opts) => {
           if (!failIndexVerification) {
-            indexes.push({ name: opts.name, unique: true });
+            indexes.push({
+              name: opts.name,
+              key: keys,
+              unique: Boolean(opts.unique),
+            });
           }
         }),
         dropIndex: jest.fn(async (name) => {
@@ -268,5 +281,67 @@ describe('Phase 1 Migration Safety: Scope, Dry-Run Details, EJSON Backup/Restore
     ).rejects.toThrow(/Verification failed/i);
     expect(failVerifyMock.SubmissionModel.collection.dropIndex).not.toHaveBeenCalled();
     expect(failVerifyMock.indexes().map((i) => i.name)).toContain(LEGACY_SUBMISSION_INDEX_NAME);
+  });
+
+  it('detects legacy unique userId_1_contestId_1_problemId_1 in dry-run without mutations, repairs to non-unique on apply, and stays idempotent', async () => {
+    const mock = createMockModels({ withLegacyUniqueProblemIndex: true });
+    const quietLogger = { info: jest.fn(), warn: jest.fn(), error: jest.fn() };
+
+    const dryReport = await runPhase1Migration({
+      dryRun: true,
+      backupDir: tempBackupDir,
+      models: { User: mock.UserModel, UserStats: mock.UserStatsModel, Submission: mock.SubmissionModel },
+      logger: quietLogger,
+    });
+
+    expect(dryReport.preflight.hasLegacyProblemIndexBefore).toBe(true);
+    expect(dryReport.preflight.hasUniqueProblemIndexBefore).toBe(true);
+    expect(dryReport.preflight.legacyUniqueProblemIndexName).toBe(PROBLEM_SUBMISSION_INDEX_NAME);
+    expect(dryReport.submissions.droppedUniqueProblemIndex).toBe(false);
+    expect(dryReport.submissions.recreatedNonUniqueProblemIndex).toBe(false);
+    expect(mock.SubmissionModel.collection.dropIndex).not.toHaveBeenCalled();
+    expect(mock.SubmissionModel.collection.createIndex).not.toHaveBeenCalled();
+    expect(mock.submissions).toHaveLength(3);
+
+    const applyReport = await runPhase1Migration({
+      dryRun: false,
+      backupDir: tempBackupDir,
+      models: { User: mock.UserModel, UserStats: mock.UserStatsModel, Submission: mock.SubmissionModel },
+      logger: quietLogger,
+    });
+
+    expect(applyReport.submissions.verifiedNewIndex).toBe(true);
+    expect(applyReport.submissions.droppedUniqueProblemIndex).toBe(true);
+    expect(applyReport.submissions.recreatedNonUniqueProblemIndex).toBe(true);
+    expect(applyReport.submissions.verifiedNonUniqueProblemIndex).toBe(true);
+    expect(mock.submissions).toHaveLength(3);
+
+    const repairedIdx = mock.indexes().find((i) => i.name === PROBLEM_SUBMISSION_INDEX_NAME);
+    expect(repairedIdx).toBeDefined();
+    expect(repairedIdx.unique).toBe(false);
+
+    // Ensure new externalSubmissionId unique index was created before legacy unique problem index was dropped
+    const dropCallOrder = mock.SubmissionModel.collection.dropIndex.mock.invocationCallOrder;
+    const createCallOrder = mock.SubmissionModel.collection.createIndex.mock.invocationCallOrder;
+    const problemDropIdx = mock.SubmissionModel.collection.dropIndex.mock.calls.findIndex(
+      ([name]) => name === PROBLEM_SUBMISSION_INDEX_NAME
+    );
+    expect(createCallOrder[0]).toBeLessThan(dropCallOrder[problemDropIdx]);
+
+    // Second run is idempotent
+    mock.SubmissionModel.collection.dropIndex.mockClear();
+    mock.SubmissionModel.collection.createIndex.mockClear();
+    await mock.UserStatsModel.deleteMany();
+    const rerun = await runPhase1Migration({
+      dryRun: false,
+      backupDir: tempBackupDir,
+      models: { User: mock.UserModel, UserStats: mock.UserStatsModel, Submission: mock.SubmissionModel },
+      logger: quietLogger,
+    });
+    expect(rerun.preflight.hasUniqueProblemIndexBefore).toBe(false);
+    expect(rerun.submissions.droppedUniqueProblemIndex).toBe(false);
+    expect(rerun.submissions.recreatedNonUniqueProblemIndex).toBe(false);
+    expect(mock.SubmissionModel.collection.dropIndex).not.toHaveBeenCalled();
+    expect(mock.SubmissionModel.collection.createIndex).not.toHaveBeenCalled();
   });
 });
