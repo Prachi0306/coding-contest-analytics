@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const dataSyncService = require('./dataSync.service');
 const SyncLog = require('../models/SyncLog');
 const distributedLock = require('../utils/distributedLock');
+const cacheMiddleware = require('../middleware/cache.middleware');
 const logger = require('../utils/logger');
 
 const CONTEST_SYNC_LOCK_KEY = 'lock:cron:contest_sync';
@@ -109,6 +110,18 @@ class CronService {
           status,
           errors: errors.length,
         });
+
+        if (status === 'success' || status === 'partial') {
+          if (typeof cacheMiddleware.clearContestCache === 'function') {
+            try {
+              await cacheMiddleware.clearContestCache();
+            } catch (cacheErr) {
+              logger.warn('[CRON] Failed to invalidate contest cache after sync', {
+                error: cacheErr.message,
+              });
+            }
+          }
+        }
 
         return { status, durationMs, results, errors };
       }

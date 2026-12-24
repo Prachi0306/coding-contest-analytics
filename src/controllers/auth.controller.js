@@ -1,4 +1,5 @@
 const authService = require('../services/auth.service');
+const cacheMiddleware = require('../middleware/cache.middleware');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/responseHandler');
 
@@ -38,6 +39,18 @@ const resendVerification = asyncHandler(async (req, res) => {
   return sendSuccess(res, 200, result.message);
 });
 
+const forgotPassword = asyncHandler(async (req, res) => {
+  const { email } = req.body;
+  const result = await authService.forgotPassword(email);
+  return sendSuccess(res, 200, result.message);
+});
+
+const resetPassword = asyncHandler(async (req, res) => {
+  const { email, token, newPassword } = req.body;
+  const result = await authService.resetPassword({ email, token, newPassword });
+  return sendSuccess(res, 200, result.message);
+});
+
 
 const login = asyncHandler(async (req, res) => {
   const { email, username, password } = req.body;
@@ -54,9 +67,14 @@ const login = asyncHandler(async (req, res) => {
 const changePassword = asyncHandler(async (req, res) => {
   const { currentPassword, newPassword } = req.body;
 
-  await authService.changePassword(req.user.id, currentPassword, newPassword);
+  const result = await authService.changePassword(req.user.id, currentPassword, newPassword);
 
-  return sendSuccess(res, 200, 'Password changed successfully');
+  return sendSuccess(
+    res,
+    200,
+    'Password changed successfully',
+    result?.tokens ? { tokens: result.tokens } : null
+  );
 });
 
 
@@ -70,6 +88,13 @@ const getProfile = asyncHandler(async (req, res) => {
 const updateUsername = asyncHandler(async (req, res) => {
   const { username } = req.body;
   const user = await authService.updateUsername(req.user.id, username);
+
+  if (typeof cacheMiddleware.clearUserCache === 'function') {
+    await cacheMiddleware.clearUserCache(req.user.id);
+  }
+  if (typeof cacheMiddleware.clearLeaderboardCache === 'function') {
+    await cacheMiddleware.clearLeaderboardCache();
+  }
 
   return sendSuccess(res, 200, 'Username updated successfully', { user });
 });
@@ -91,5 +116,7 @@ module.exports = {
   updateAvatar,
   verifyEmail,
   resendVerification,
+  forgotPassword,
+  resetPassword,
 };
 

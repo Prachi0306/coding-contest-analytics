@@ -1,75 +1,45 @@
-import { useState, useEffect, useCallback } from 'react';
-import { contestAPI, scheduleAPI } from '../api';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { contestAPI, scheduleAPI, syncAPI } from '../api';
 import useAuthStore from '../store/authStore';
 import CalendarButtons from '../components/CalendarButtons';
-import CustomDropdown from '../components/CustomDropdown';
+import {
+  Badge,
+  Button,
+  Card,
+  CustomDropdown,
+  EmptyState,
+  ErrorBanner,
+  PageLoader,
+  PlatformBadge,
+  Skeleton,
+  useToast,
+} from '../components/ui';
+import {
+  PLATFORM_CONFIG,
+  formatContestDate,
+  formatContestDateTime,
+  formatContestDuration,
+  formatContestSyncError,
+  formatLastSyncedAt,
+  getContestCountdown,
+  getContestTimeRemaining,
+  getContestTypeOptions,
+  interpretContestSyncResult,
+  isValidContestTypeForPlatform,
+  parseValidDate,
+  resolveContestUrl,
+} from '../utils/contestUtils';
 
-const PLATFORM_CONFIG = {
-  all: { label: 'All Platforms', color: '#888', icon: '🌐' },
-  codeforces: { label: 'Codeforces', color: '#a78bfa', icon: '🟣' },
-  leetcode: { label: 'LeetCode', color: '#f0a030', icon: '🟡' },
-  codechef: { label: 'CodeChef', color: '#22d3ee', icon: '🔵' },
-};
-
-
-function formatDuration(contest) {
-  if (contest.durationFormatted) return contest.durationFormatted;
-  if (contest.duration) {
-    const hours = Math.floor(contest.duration / 3600);
-    const mins = Math.floor((contest.duration % 3600) / 60);
-    return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
-  }
-  return 'N/A';
-}
-
-function formatDate(dateStr) {
-  if (!dateStr) return 'N/A';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-}
-
-function formatDateTime(dateStr) {
-  if (!dateStr) return 'N/A';
-  const d = new Date(dateStr);
-  return d.toLocaleDateString('en-US', {
-    month: 'short', day: 'numeric', year: 'numeric',
-    hour: '2-digit', minute: '2-digit',
-  });
-}
-
-function getTimeRemaining(startTime, durationSec) {
-  const now = Date.now();
-  const endMs = new Date(startTime).getTime() + durationSec * 1000;
-  const diff = endMs - now;
-  if (diff <= 0) return 'Ending soon...';
-  const h = Math.floor(diff / 3600000);
-  const m = Math.floor((diff % 3600000) / 60000);
-  const s = Math.floor((diff % 60000) / 1000);
-  if (h > 0) return `${h}h ${m}m ${s}s remaining`;
-  if (m > 0) return `${m}m ${s}s remaining`;
-  return `${s}s remaining`;
-}
-
-function getCountdown(startTime) {
-  const now = Date.now();
-  const start = new Date(startTime).getTime();
-  const diff = start - now;
-  if (diff <= 0) return 'Starting now!';
-  const days = Math.floor(diff / 86400000);
-  const h = Math.floor((diff % 86400000) / 3600000);
-  const m = Math.floor((diff % 3600000) / 60000);
-  if (days > 0) return `Starts in ${days}d ${h}h`;
-  if (h > 0) return `Starts in ${h}h ${m}m`;
-  return `Starts in ${m}m`;
-}
-
-
-function OngoingCard({ contest }) {
-  const [timeLeft, setTimeLeft] = useState('');
-  const cfg = PLATFORM_CONFIG[contest.platform] || PLATFORM_CONFIG['codeforces'];
+function OngoingCard({ contest, isAuthenticated, isBookmarkPending, onToggleBookmark }) {
+  const [timeLeft, setTimeLeft] = useState(() =>
+    getContestTimeRemaining(contest.startTime, contest.duration)
+  );
+  const cfg = PLATFORM_CONFIG[contest.platform] || PLATFORM_CONFIG.codeforces;
+  const isBookmarked = Boolean(contest.isBookmarked);
+  const contestUrl = resolveContestUrl(contest);
 
   useEffect(() => {
-    const tick = () => setTimeLeft(getTimeRemaining(contest.startTime, contest.duration));
+    const tick = () => setTimeLeft(getContestTimeRemaining(contest.startTime, contest.duration));
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
@@ -84,29 +54,49 @@ function OngoingCard({ contest }) {
             <span className="contest-live-badge__dot" />
             LIVE
           </span>
-          <span className={`badge badge--${contest.platform}`}>
-            {cfg.icon} {cfg.label}
-          </span>
-          {useAuthStore.getState().user && (
-            <button
-              onClick={() => scheduleAPI.addBookmark(contest._id).then(() => alert('Added to schedule!')).catch(e => alert(e.response?.data?.message || 'Error'))}
-              className="btn btn--sm"
-              style={{ background: 'transparent', padding: '4px' }}
-              title="Add to My Schedule"
+          <PlatformBadge platform={contest.platform} showDot={false} label={`${cfg.icon} ${cfg.label}`} />
+          {isAuthenticated && (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={isBookmarkPending}
+              disabled={isBookmarkPending}
+              onClick={() => onToggleBookmark(contest)}
+              style={{
+                padding: '4px 8px',
+                marginLeft: 'auto',
+                color: isBookmarked ? '#fbbf24' : 'var(--text-secondary)',
+              }}
+              title={isBookmarked ? 'Remove from My Schedule' : 'Add to My Schedule'}
+              aria-label={isBookmarked ? 'Remove contest from My Schedule' : 'Add contest to My Schedule'}
+              aria-pressed={isBookmarked}
             >
-              ⭐
-            </button>
+              {isBookmarked ? '★ Saved' : '☆ Save'}
+            </Button>
           )}
         </div>
-        <h3 className="contest-live-card__title">{contest.name}</h3>
+        <h3 className="contest-live-card__title">
+          {contestUrl ? (
+            <a
+              href={contestUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'inherit', textDecoration: 'none' }}
+            >
+              {contest.name} ↗
+            </a>
+          ) : (
+            contest.name
+          )}
+        </h3>
         <div className="contest-live-card__meta">
           <div className="contest-live-card__meta-item">
             <span className="contest-live-card__meta-icon">⏱</span>
-            <span>{formatDuration(contest)}</span>
+            <span>{formatContestDuration(contest)}</span>
           </div>
           <div className="contest-live-card__meta-item">
             <span className="contest-live-card__meta-icon">📅</span>
-            <span>{formatDateTime(contest.startTime)}</span>
+            <span>{formatContestDateTime(contest.startTime)}</span>
           </div>
           {contest.type && (
             <div className="contest-live-card__meta-item">
@@ -123,111 +113,336 @@ function OngoingCard({ contest }) {
   );
 }
 
-
-function UpcomingCard({ contest, isFirst }) {
-  const [countdown, setCountdown] = useState('');
-  const cfg = PLATFORM_CONFIG[contest.platform] || PLATFORM_CONFIG['codeforces'];
+function UpcomingCard({ contest, isFirst, isAuthenticated, isBookmarkPending, onToggleBookmark }) {
+  const [countdown, setCountdown] = useState(() => getContestCountdown(contest.startTime));
+  const cfg = PLATFORM_CONFIG[contest.platform] || PLATFORM_CONFIG.codeforces;
+  const isBookmarked = Boolean(contest.isBookmarked);
+  const contestUrl = resolveContestUrl(contest);
 
   useEffect(() => {
-    const tick = () => setCountdown(getCountdown(contest.startTime));
-    tick();
-    const id = setInterval(tick, 60000);
-    return () => clearInterval(id);
+    let timerId = null;
+
+    const scheduleNextTick = () => {
+      setCountdown(getContestCountdown(contest.startTime));
+      const startDate = parseValidDate(contest.startTime);
+      if (!startDate) return;
+
+      const diff = startDate.getTime() - Date.now();
+      if (diff <= 0) return;
+
+      const delay = diff <= 60000
+        ? 1000
+        : Math.min(60000, Math.max(1000, diff - 60000));
+      timerId = setTimeout(scheduleNextTick, delay);
+    };
+
+    scheduleNextTick();
+    return () => {
+      if (timerId) clearTimeout(timerId);
+    };
   }, [contest.startTime]);
 
   return (
     <div className={`contest-upcoming-card ${isFirst ? 'contest-upcoming-card--next' : ''}`}>
       <div className="contest-upcoming-card__content">
         <div className="contest-upcoming-card__header" style={{ justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <span className={`badge badge--${contest.platform}`}>
-              {cfg.icon} {cfg.label}
-            </span>
+          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <PlatformBadge platform={contest.platform} showDot={false} label={`${cfg.icon} ${cfg.label}`} />
             {isFirst && <span className="contest-next-badge">NEXT UP</span>}
-            {contest.type && (
-              <span className="badge badge--info">{contest.type}</span>
-            )}
+            {contest.type && <Badge variant="info">{contest.type}</Badge>}
           </div>
-          {useAuthStore.getState().user && (
-            <button
-              onClick={() => scheduleAPI.addBookmark(contest._id).then(() => alert('Added to schedule!')).catch(e => alert(e.response?.data?.message || 'Error'))}
-              className="btn btn--sm"
-              style={{ background: 'transparent', padding: '4px' }}
-              title="Add to My Schedule"
+          {isAuthenticated && (
+            <Button
+              variant="ghost"
+              size="sm"
+              loading={isBookmarkPending}
+              disabled={isBookmarkPending}
+              onClick={() => onToggleBookmark(contest)}
+              style={{
+                padding: '4px 8px',
+                color: isBookmarked ? '#fbbf24' : 'var(--text-secondary)',
+              }}
+              title={isBookmarked ? 'Remove from My Schedule' : 'Add to My Schedule'}
+              aria-label={isBookmarked ? 'Remove contest from My Schedule' : 'Add contest to My Schedule'}
+              aria-pressed={isBookmarked}
             >
-              ⭐
-            </button>
+              {isBookmarked ? '★ Saved' : '☆ Save'}
+            </Button>
           )}
         </div>
-        <h3 className="contest-upcoming-card__title">{contest.name}</h3>
+        <h3 className="contest-upcoming-card__title">
+          {contestUrl ? (
+            <a
+              href={contestUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              style={{ color: 'inherit', textDecoration: 'none' }}
+            >
+              {contest.name} ↗
+            </a>
+          ) : (
+            contest.name
+          )}
+        </h3>
         <div className="contest-upcoming-card__details">
           <div className="contest-upcoming-card__detail">
             <span style={{ color: 'var(--text-muted)' }}>📅</span>
-            <span>{formatDateTime(contest.startTime)}</span>
+            <span>{formatContestDateTime(contest.startTime)}</span>
           </div>
           <div className="contest-upcoming-card__detail">
             <span style={{ color: 'var(--text-muted)' }}>⏱</span>
-            <span>{formatDuration(contest)}</span>
+            <span>{formatContestDuration(contest)}</span>
           </div>
         </div>
         <div className="contest-upcoming-card__countdown">
           <span className="contest-countdown">{countdown}</span>
         </div>
-        <CalendarButtons contest={{...contest, platform: contest.platform}} />
+        <CalendarButtons contest={{ ...contest, platform: contest.platform }} />
       </div>
     </div>
   );
 }
 
-
 export default function ContestsPage() {
+  const user = useAuthStore((state) => state.user);
+  const userKey = user?.id || user?._id || '';
+  const toast = useToast();
+
   const [ongoing, setOngoing] = useState([]);
   const [upcoming, setUpcoming] = useState([]);
   const [past, setPast] = useState([]);
   const [pastPagination, setPastPagination] = useState({ page: 1, totalPages: 1, total: 0 });
+  const [lastSyncedAt, setLastSyncedAt] = useState(null);
+
   const [loading, setLoading] = useState(true);
-  const [pastPage, setPastPage] = useState(1);
-  const [search, setSearch] = useState('');
+  const [pastLoading, setPastLoading] = useState(false);
+  const [hasLoadedOnce, setHasLoadedOnce] = useState(false);
+  const [error, setError] = useState('');
+  const [syncing, setSyncing] = useState(false);
+  const [pendingBookmarkIds, setPendingBookmarkIds] = useState(() => new Set());
+
   const [platform, setPlatform] = useState('all');
   const [contestType, setContestType] = useState('');
+  const [pastPage, setPastPage] = useState(1);
+  const [searchInput, setSearchInput] = useState('');
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [showPast, setShowPast] = useState(false);
 
-  const fetchContests = useCallback(async (plat, pPage, searchTerm, cType) => {
-    setLoading(true);
-    try {
-      const params = { platform: plat, pastPage: pPage, pastLimit: 20 };
-      if (searchTerm) params.search = searchTerm;
-      if (cType) params.type = cType;
-      const res = await contestAPI.getCategorizedContests(params);
-      const data = res.data;
-      setOngoing(data.ongoing || []);
-      setUpcoming(data.upcoming || []);
-      setPast(data.past?.contests || []);
-      setPastPagination(data.past?.pagination || { page: 1, totalPages: 1, total: 0 });
-    } catch {
-    } finally {
-      setLoading(false);
-    }
-  }, []);
+  const mountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+  const hasLoadedOnceRef = useRef(false);
+  const prevQueryRef = useRef({ platform: 'all', contestType: '', appliedSearch: '', userKey: '' });
+  const latestQueryRef = useRef({
+    platform: 'all',
+    pastPage: 1,
+    appliedSearch: '',
+    contestType: '',
+  });
+  const syncingRef = useRef(false);
+  const bookmarkInFlightRef = useRef(new Set());
 
   useEffect(() => {
-    fetchContests(platform, pastPage, search, contestType);
-  }, [platform, pastPage, fetchContests, contestType]);
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
-  const handleSearch = (e) => {
-    e.preventDefault();
-    setPastPage(1);
-    fetchContests(platform, 1, search, contestType);
+  const fetchContests = useCallback(
+    async ({ plat, page, searchTerm, cType, isPastOnly = false }) => {
+      const reqSeq = ++requestSeqRef.current;
+
+      if (!hasLoadedOnceRef.current || !isPastOnly) {
+        setLoading(true);
+      } else {
+        setPastLoading(true);
+      }
+      setError('');
+
+      try {
+        const params = { platform: plat, pastPage: page, pastLimit: 20 };
+        if (searchTerm) params.search = searchTerm;
+        if (cType) params.type = cType;
+
+        const res = await contestAPI.getCategorizedContests(params);
+        if (!mountedRef.current || reqSeq !== requestSeqRef.current) {
+          return;
+        }
+
+        const data = res?.data || {};
+        setOngoing(data.ongoing || []);
+        setUpcoming(data.upcoming || []);
+        setPast(data.past?.contests || []);
+        setPastPagination(data.past?.pagination || { page: 1, totalPages: 1, total: 0 });
+        setLastSyncedAt(data.lastSyncedAt || null);
+        hasLoadedOnceRef.current = true;
+        setHasLoadedOnce(true);
+      } catch (err) {
+        if (!mountedRef.current || reqSeq !== requestSeqRef.current) {
+          return;
+        }
+        setError(err?.message || 'Failed to load contests.');
+      } finally {
+        if (mountedRef.current && reqSeq === requestSeqRef.current) {
+          setLoading(false);
+          setPastLoading(false);
+        }
+      }
+    },
+    []
+  );
+
+  latestQueryRef.current = {
+    platform,
+    pastPage,
+    appliedSearch,
+    contestType,
   };
 
-  const handlePlatformChange = (p) => {
-    setPlatform(p);
+  useEffect(() => {
+    const prev = prevQueryRef.current;
+    const isPastOnly =
+      hasLoadedOnceRef.current &&
+      prev.platform === platform &&
+      prev.userKey === userKey;
+
+    prevQueryRef.current = { platform, contestType, appliedSearch, userKey };
+
+    fetchContests({
+      plat: platform,
+      page: pastPage,
+      searchTerm: appliedSearch,
+      cType: contestType,
+      isPastOnly,
+    });
+  }, [platform, pastPage, appliedSearch, contestType, userKey, fetchContests]);
+
+  const handlePlatformChange = (nextPlatform) => {
+    if (nextPlatform === platform) return;
+    setPlatform(nextPlatform);
     setPastPage(1);
-    setSearch('');
+    setSearchInput('');
+    setAppliedSearch('');
     setContestType('');
   };
 
-  const currentPlatform = PLATFORM_CONFIG[platform];
+  const handleTypeChange = (nextType) => {
+    const resolvedType = isValidContestTypeForPlatform(platform, nextType) ? nextType : '';
+    if (resolvedType === contestType) return;
+    setContestType(resolvedType);
+    setPastPage(1);
+  };
+
+  const handleSearch = (e) => {
+    e.preventDefault();
+    const trimmed = searchInput.trim();
+    if (trimmed !== appliedSearch || pastPage !== 1) {
+      setAppliedSearch(trimmed);
+      setPastPage(1);
+      return;
+    }
+    fetchContests({
+      plat: platform,
+      page: 1,
+      searchTerm: trimmed,
+      cType: contestType,
+      isPastOnly: hasLoadedOnceRef.current,
+    });
+  };
+
+  const handleClear = () => {
+    setSearchInput('');
+    if (appliedSearch !== '' || contestType !== '' || pastPage !== 1) {
+      setAppliedSearch('');
+      setContestType('');
+      setPastPage(1);
+    }
+  };
+
+  const handleToggleBookmark = async (contest) => {
+    if (!user || !contest?._id) return;
+    const contestId = contest._id;
+    if (bookmarkInFlightRef.current.has(contestId)) return;
+
+    bookmarkInFlightRef.current.add(contestId);
+    setPendingBookmarkIds((prev) => {
+      const next = new Set(prev);
+      next.add(contestId);
+      return next;
+    });
+
+    const currentlyBookmarked = Boolean(contest.isBookmarked);
+    try {
+      if (currentlyBookmarked) {
+        await scheduleAPI.removeBookmark(contestId);
+      } else {
+        await scheduleAPI.addBookmark(contestId);
+      }
+      if (!mountedRef.current) return;
+
+      const nextFlag = !currentlyBookmarked;
+      const patchList = (list) =>
+        list.map((item) => (item._id === contestId ? { ...item, isBookmarked: nextFlag } : item));
+      setOngoing((prev) => patchList(prev));
+      setUpcoming((prev) => patchList(prev));
+      setPast((prev) => patchList(prev));
+      toast.success(nextFlag ? 'Added to your schedule!' : 'Removed from your schedule.');
+    } catch (err) {
+      if (!mountedRef.current) return;
+      toast.error(err?.message || 'Failed to update schedule bookmark.');
+    } finally {
+      bookmarkInFlightRef.current.delete(contestId);
+      if (mountedRef.current) {
+        setPendingBookmarkIds((prev) => {
+          if (!prev.has(contestId)) return prev;
+          const next = new Set(prev);
+          next.delete(contestId);
+          return next;
+        });
+      }
+    }
+  };
+
+  const handleManualSync = async () => {
+    if (!user || syncingRef.current || syncing) return;
+    syncingRef.current = true;
+    setSyncing(true);
+
+    try {
+      const res = await syncAPI.syncContests();
+      if (!mountedRef.current) return;
+
+      const outcome = interpretContestSyncResult(res?.data);
+      if (outcome.variant === 'success') toast.success(outcome.message);
+      else if (outcome.variant === 'warning') toast.warning(outcome.message);
+      else if (outcome.variant === 'error') toast.error(outcome.message);
+      else toast.info(outcome.message);
+
+      if (outcome.shouldRefresh) {
+        const activeQuery = latestQueryRef.current;
+        await fetchContests({
+          plat: activeQuery.platform,
+          page: activeQuery.pastPage,
+          searchTerm: activeQuery.appliedSearch,
+          cType: activeQuery.contestType,
+          isPastOnly: false,
+        });
+      }
+    } catch (err) {
+      if (!mountedRef.current) return;
+      const errOutcome = formatContestSyncError(err);
+      if (errOutcome.variant === 'warning') toast.warning(errOutcome.message);
+      else toast.error(errOutcome.message);
+    } finally {
+      syncingRef.current = false;
+      if (mountedRef.current) {
+        setSyncing(false);
+      }
+    }
+  };
+
+  const currentPlatform = PLATFORM_CONFIG[platform] || PLATFORM_CONFIG.all;
+  const typeOptions = getContestTypeOptions(platform);
 
   return (
     <div className="page">
@@ -236,17 +451,42 @@ export default function ContestsPage() {
           <div>
             <h1>Contests Tracker</h1>
             <p className="subtitle">Track ongoing, upcoming, and past programming contests across platforms.</p>
+            {hasLoadedOnce && (
+              <p
+                style={{
+                  color: 'var(--text-muted)',
+                  fontSize: '0.78rem',
+                  marginTop: '6px',
+                }}
+              >
+                Last synced: <strong>{formatLastSyncedAt(lastSyncedAt)}</strong>
+              </p>
+            )}
           </div>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-            <span style={{ fontSize: '2.5rem', filter: 'drop-shadow(0 0 12px rgba(240,178,50,0.4))' }}>🏆</span>
+          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+            {user && (
+              <Button
+                id="contests-sync-btn"
+                variant="secondary"
+                size="sm"
+                loading={syncing}
+                disabled={syncing}
+                onClick={handleManualSync}
+              >
+                {syncing ? 'Syncing Contests...' : '🔄 Sync Contests'}
+              </Button>
+            )}
+            <span style={{ fontSize: '2.5rem', filter: 'drop-shadow(0 0 12px rgba(240,178,50,0.4))' }} aria-hidden="true">🏆</span>
           </div>
         </div>
 
         <div className="contests-toolbar">
-          <div className="platform-filters">
+          <div className="platform-filters" role="group" aria-label="Filter contests by platform">
             {Object.entries(PLATFORM_CONFIG).map(([key, cfg]) => (
               <button
                 key={key}
+                type="button"
+                aria-pressed={platform === key}
                 className={`platform-pill ${key} ${platform === key ? 'active' : ''}`}
                 onClick={() => handlePlatformChange(key)}
               >
@@ -257,31 +497,48 @@ export default function ContestsPage() {
           </div>
         </div>
 
-        {loading ? (
-          <div className="loading-page">
-            <div className="spinner" />
-            <p className="loading-page__text">Loading contests...</p>
-          </div>
-        ) : (
-          <>
+        <ErrorBanner
+          message={error}
+          onRetry={() =>
+            fetchContests({
+              plat: platform,
+              page: pastPage,
+              searchTerm: appliedSearch,
+              cType: contestType,
+              isPastOnly: false,
+            })
+          }
+          retrying={loading || pastLoading}
+        />
 
+        {loading && !pastLoading ? (
+          <PageLoader label="Loading contests..." />
+        ) : (error && !hasLoadedOnce) ? null : (
+          <>
             {ongoing.length > 0 && (
               <section className="contest-section" id="ongoing-contests">
                 <div className="contest-section-header">
                   <div className="contest-section-header__icon contest-section-header__icon--live">🔴</div>
                   <div>
                     <h2 className="contest-section-title">Ongoing Contests</h2>
-                    <p className="contest-section-subtitle">{ongoing.length} contest{ongoing.length > 1 ? 's' : ''} happening right now</p>
+                    <p className="contest-section-subtitle">
+                      {ongoing.length} contest{ongoing.length > 1 ? 's' : ''} happening right now
+                    </p>
                   </div>
                 </div>
                 <div className="contest-live-grid">
                   {ongoing.map((c) => (
-                    <OngoingCard key={c._id} contest={c} />
+                    <OngoingCard
+                      key={c._id}
+                      contest={c}
+                      isAuthenticated={Boolean(user)}
+                      isBookmarkPending={pendingBookmarkIds.has(c._id)}
+                      onToggleBookmark={handleToggleBookmark}
+                    />
                   ))}
                 </div>
               </section>
             )}
-
 
             {upcoming.length > 0 ? (
               <section className="contest-section" id="upcoming-contests">
@@ -289,12 +546,21 @@ export default function ContestsPage() {
                   <div className="contest-section-header__icon contest-section-header__icon--upcoming">🟡</div>
                   <div>
                     <h2 className="contest-section-title">Upcoming Contests</h2>
-                    <p className="contest-section-subtitle">{upcoming.length} contest{upcoming.length > 1 ? 's' : ''} scheduled</p>
+                    <p className="contest-section-subtitle">
+                      {upcoming.length} contest{upcoming.length > 1 ? 's' : ''} scheduled
+                    </p>
                   </div>
                 </div>
                 <div className="contest-upcoming-grid">
                   {upcoming.map((c, i) => (
-                    <UpcomingCard key={c._id} contest={c} isFirst={i === 0} />
+                    <UpcomingCard
+                      key={c._id}
+                      contest={c}
+                      isFirst={i === 0}
+                      isAuthenticated={Boolean(user)}
+                      isBookmarkPending={pendingBookmarkIds.has(c._id)}
+                      onToggleBookmark={handleToggleBookmark}
+                    />
                   ))}
                 </div>
               </section>
@@ -308,26 +574,31 @@ export default function ContestsPage() {
                       <p className="contest-section-subtitle">No upcoming {currentPlatform.label} contests found</p>
                     </div>
                   </div>
-                  <div className="empty-state" style={{ padding: 'var(--space-xl)' }}>
-                    <div className="empty-state__icon">📭</div>
-                    <p>No upcoming contests scheduled. Check back later!</p>
-                  </div>
+                  <EmptyState
+                    compact
+                    icon="📭"
+                    description="No upcoming contests scheduled. Check back later!"
+                  />
                 </section>
               )
             )}
 
-
             <section className="contest-section" id="past-contests">
               <div className="contest-past-toggle-wrapper">
                 <button
+                  type="button"
+                  aria-expanded={showPast}
+                  aria-controls="past-contests-panel"
                   className={`contest-past-toggle ${showPast ? 'contest-past-toggle--open' : ''}`}
-                  onClick={() => setShowPast(!showPast)}
+                  onClick={() => setShowPast((prev) => !prev)}
                 >
                   <div className="contest-past-toggle__left">
                     <span className="contest-section-header__icon contest-section-header__icon--past">📋</span>
                     <div>
                       <span className="contest-past-toggle__title">Past Contests</span>
-                      <span className="contest-past-toggle__count">{pastPagination.total.toLocaleString()} {currentPlatform.label} contests</span>
+                      <span className="contest-past-toggle__count">
+                        {(pastPagination.total || 0).toLocaleString()} {currentPlatform.label} contests
+                      </span>
                     </div>
                   </div>
                   <span className={`contest-past-toggle__arrow ${showPast ? 'contest-past-toggle__arrow--open' : ''}`}>
@@ -337,20 +608,36 @@ export default function ContestsPage() {
               </div>
 
               {showPast && (
-                <div className="contest-past-content" style={{ animation: 'slideUp 0.3s ease' }}>
-                  <form onSubmit={handleSearch} className="search-box" style={{ marginBottom: 'var(--space-md)', display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
+                <div
+                  id="past-contests-panel"
+                  className="contest-past-content"
+                  style={{ animation: 'slideUp 0.3s ease' }}
+                >
+                  <form
+                    onSubmit={handleSearch}
+                    className="search-box"
+                    style={{
+                      marginBottom: 'var(--space-md)',
+                      display: 'flex',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      alignItems: 'center',
+                    }}
+                  >
                     <input
                       id="past-contest-search"
                       type="text"
+                      aria-label="Search past contests"
                       placeholder="🔍 Search contests..."
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
+                      value={searchInput}
+                      onChange={(e) => setSearchInput(e.target.value)}
                       style={{ flex: '1', minWidth: '200px' }}
                     />
                     <CustomDropdown
                       id="past-contest-platform-select"
+                      ariaLabel="Filter past contests by platform"
                       value={platform}
-                      onChange={(val) => handlePlatformChange(val)}
+                      onChange={handlePlatformChange}
                       options={[
                         { value: 'all', label: 'All Platforms', icon: '🌐' },
                         { value: 'codeforces', label: 'Codeforces', icon: '🟣' },
@@ -360,55 +647,43 @@ export default function ContestsPage() {
                       minWidth="160px"
                     />
 
-                    {platform === 'codeforces' && (
+                    {typeOptions.length > 0 && (
                       <CustomDropdown
                         id="past-contest-type-select"
+                        ariaLabel="Filter contests by type"
                         value={contestType}
-                        onChange={(val) => {
-                          setContestType(val);
-                          setPastPage(1);
-                        }}
-                        options={[
-                          { value: '', label: 'All Types' },
-                          { value: 'CF', label: 'CF' },
-                          { value: 'ICPC', label: 'ICPC' },
-                          { value: 'IOI', label: 'IOI' },
-                          { value: 'OTHER', label: 'Other' },
-                        ]}
-                        minWidth="130px"
+                        onChange={handleTypeChange}
+                        options={typeOptions}
+                        minWidth="150px"
                       />
                     )}
-                    <button type="submit" className="btn btn--primary">Search</button>
-                    {(search || contestType) && (
-                      <button
-                        type="button"
-                        className="btn btn--secondary"
-                        onClick={() => {
-                          setSearch('');
-                          setContestType('');
-                          setPastPage(1);
-                          fetchContests(platform, 1, '', '');
-                        }}
-                      >
+                    <Button type="submit" variant="primary">Search</Button>
+                    {(searchInput || appliedSearch || contestType) && (
+                      <Button type="button" variant="secondary" onClick={handleClear}>
                         Clear
-                      </button>
+                      </Button>
                     )}
                   </form>
 
-                  {past.length === 0 ? (
-                    <div className="empty-state" style={{ padding: 'var(--space-xl)' }}>
-                      <div className="empty-state__icon">🏆</div>
-                      <h2 className="empty-state__title">No past contests found</h2>
-                      <p>Try a different search term.</p>
+                  {pastLoading ? (
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '12px 0' }}>
+                      <Skeleton variant="text" lines={5} height={24} />
                     </div>
+                  ) : past.length === 0 ? (
+                    <EmptyState
+                      compact
+                      icon="🏆"
+                      title="No past contests found"
+                      description="Try a different search term or filter."
+                    />
                   ) : (
                     <>
-                      <div className="card" style={{ padding: 0, overflow: 'hidden' }}>
+                      <Card padding="none" style={{ overflow: 'hidden' }}>
                         <div className="table-wrapper" style={{ border: 'none', borderRadius: 'var(--radius-lg)' }}>
                           <table>
                             <thead>
                               <tr>
-                                <th style={{ width: '40px' }}></th>
+                                <th style={{ width: '40px' }}>Attended</th>
                                 <th>Platform</th>
                                 <th>Name</th>
                                 <th>Type</th>
@@ -417,78 +692,100 @@ export default function ContestsPage() {
                               </tr>
                             </thead>
                             <tbody>
-                              {past.map((c) => (
-                                <tr key={c._id} className={c.attended ? 'contest-row--attended' : ''}>
-                                  <td style={{ textAlign: 'center', width: '40px' }}>
-                                    {c.attended && (
-                                      <span className="contest-attended-tick" title="You participated!">✓</span>
-                                    )}
-                                  </td>
-                                  <td>
-                                    <span className={`badge badge--${c.platform}`}>
-                                      {PLATFORM_CONFIG[c.platform]?.icon} {PLATFORM_CONFIG[c.platform]?.label}
-                                    </span>
-                                  </td>
-                                  <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
-                                    {c.name}
-                                  </td>
-                                  <td>
-                                    <span className="badge badge--info">{c.type || 'N/A'}</span>
-                                  </td>
-                                  <td style={{ color: 'var(--text-secondary)' }}>
-                                    ⏱ {formatDuration(c)}
-                                  </td>
-                                  <td style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                                    📅 {formatDate(c.startTime)}
-                                  </td>
-                                </tr>
-                              ))}
+                              {past.map((c) => {
+                                const contestUrl = resolveContestUrl(c);
+                                const platCfg = PLATFORM_CONFIG[c.platform];
+                                return (
+                                  <tr key={c._id} className={c.attended ? 'contest-row--attended' : ''}>
+                                    <td style={{ textAlign: 'center', width: '40px' }}>
+                                      {c.attended && (
+                                        <span className="contest-attended-tick" title="You participated!">✓</span>
+                                      )}
+                                    </td>
+                                    <td>
+                                      <PlatformBadge
+                                        platform={c.platform}
+                                        showDot={false}
+                                        label={platCfg ? `${platCfg.icon} ${platCfg.label}` : c.platform}
+                                      />
+                                    </td>
+                                    <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                                      {contestUrl ? (
+                                        <a
+                                          href={contestUrl}
+                                          target="_blank"
+                                          rel="noopener noreferrer"
+                                          style={{ color: 'inherit', textDecoration: 'none' }}
+                                        >
+                                          {c.name} ↗
+                                        </a>
+                                      ) : (
+                                        c.name
+                                      )}
+                                    </td>
+                                    <td>
+                                      <Badge variant="info">{c.type || 'N/A'}</Badge>
+                                    </td>
+                                    <td style={{ color: 'var(--text-secondary)' }}>
+                                      ⏱ {formatContestDuration(c)}
+                                    </td>
+                                    <td style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>
+                                      📅 {formatContestDate(c.startTime)}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
-                      </div>
+                      </Card>
 
                       <div className="pagination">
-                        <button
-                          className="btn btn--secondary btn--sm"
-                          disabled={pastPage <= 1}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={pastPage <= 1 || pastLoading}
                           onClick={() => setPastPage((p) => p - 1)}
                         >
                           ← Prev
-                        </button>
+                        </Button>
 
                         <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
-                          {Array.from({ length: Math.min(pastPagination.totalPages, 5) }, (_, i) => {
+                          {Array.from({ length: Math.min(pastPagination.totalPages || 1, 5) }, (_, i) => {
+                            const totalPages = pastPagination.totalPages || 1;
                             let pageNum;
-                            if (pastPagination.totalPages <= 5) {
+                            if (totalPages <= 5) {
                               pageNum = i + 1;
                             } else if (pastPage <= 3) {
                               pageNum = i + 1;
-                            } else if (pastPage >= pastPagination.totalPages - 2) {
-                              pageNum = pastPagination.totalPages - 4 + i;
+                            } else if (pastPage >= totalPages - 2) {
+                              pageNum = totalPages - 4 + i;
                             } else {
                               pageNum = pastPage - 2 + i;
                             }
                             return (
-                              <button
+                              <Button
                                 key={pageNum}
-                                className={`btn btn--sm ${pageNum === pastPage ? 'btn--primary' : 'btn--outline'}`}
+                                variant={pageNum === pastPage ? 'primary' : 'outline'}
+                                size="sm"
+                                disabled={pastLoading}
                                 onClick={() => setPastPage(pageNum)}
                                 style={{ minWidth: '36px' }}
                               >
                                 {pageNum}
-                              </button>
+                              </Button>
                             );
                           })}
                         </div>
 
-                        <button
-                          className="btn btn--secondary btn--sm"
-                          disabled={pastPage >= pastPagination.totalPages}
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={pastPage >= (pastPagination.totalPages || 1) || pastLoading}
                           onClick={() => setPastPage((p) => p + 1)}
                         >
                           Next →
-                        </button>
+                        </Button>
                       </div>
                     </>
                   )}

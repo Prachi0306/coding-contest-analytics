@@ -269,6 +269,7 @@ describe('syncController.syncMyRatings: BullMQ Job States & Redis-Unavailable Fa
     });
     const statsSpy = jest.spyOn(dataSyncService, 'persistPlatformStats').mockResolvedValue(0);
     const upsolveSpy = jest.spyOn(upsolvingService, 'persistSyncedSubmissions').mockResolvedValue({ problemsUpserted: 0, submissionsUpserted: 0 });
+    jest.spyOn(cacheMiddleware, 'clearUserCache').mockResolvedValue();
 
     const { res, next } = await invokeSyncMyRatings({ user: { id: 'user1' } });
 

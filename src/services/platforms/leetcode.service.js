@@ -208,15 +208,19 @@ function _normalizeContests(history) {
       const startTime = entry.contest?.startTime;
       const contestName = entry.contest?.title || entry.contest?.titleSlug || 'Unknown';
       const contestId = _deriveContestId(entry.contest);
-      const rating = Math.round(entry.rating || 0);
+      const hasNumericRating =
+        entry.rating !== undefined &&
+        entry.rating !== null &&
+        Number.isFinite(Number(entry.rating));
+      const rating = hasNumericRating ? Math.round(Number(entry.rating)) : null;
       return {
         contestId,
         contestName,
-        rank: entry.ranking || null,
+        rank: entry.ranking ?? null,
         rating,
         newRating: rating,
-        problemsSolved: entry.problemsSolved || 0,
-        totalProblems: entry.totalProblems || 0,
+        problemsSolved: entry.problemsSolved ?? 0,
+        totalProblems: entry.totalProblems ?? 0,
         timestamp: startTime
           ? new Date(startTime * 1000).toISOString()
           : null,
@@ -229,9 +233,13 @@ function _normalizeContests(history) {
 
   let prevRating = null;
   return attended.map(({ _sortTime, ...entry }) => {
+    const hasCurrRating = typeof entry.newRating === 'number' && Number.isFinite(entry.newRating);
     const oldRating = prevRating !== null ? prevRating : 0;
-    const ratingChange = prevRating !== null ? entry.newRating - prevRating : 0;
-    prevRating = entry.newRating;
+    const ratingChange =
+      prevRating !== null && hasCurrRating ? entry.newRating - prevRating : 0;
+    if (hasCurrRating) {
+      prevRating = entry.newRating;
+    }
     return {
       ...entry,
       oldRating,
@@ -259,10 +267,23 @@ async function fetchProfile(handle) {
       _graphqlRequest(USER_CONTEST_QUERY, { username: trimmedHandle }),
     ]);
 
-    const profileData = profileRes.status === 'fulfilled' ? profileRes.value : null;
+    if (profileRes.status === 'rejected') {
+      const reason =
+        profileRes.reason?.response?.data?.errors?.[0]?.message ||
+        profileRes.reason?.message ||
+        'LeetCode API request failed';
+      logger.warn(`LeetCode profile fetch failed for ${trimmedHandle}`, { error: reason });
+      return _buildResponse({
+        handle: trimmedHandle,
+        status: 'failed',
+        error: reason,
+      });
+    }
+
+    const profileData = profileRes.value;
     const matchedUser = profileData?.data?.matchedUser;
 
-    if (profileRes.status === 'fulfilled' && !matchedUser) {
+    if (!matchedUser) {
       return _buildResponse({
         handle: trimmedHandle,
         status: 'failed',
@@ -271,15 +292,29 @@ async function fetchProfile(handle) {
     }
 
     const contestData = contestRes.status === 'fulfilled' ? contestRes.value : null;
+    if (contestRes.status === 'rejected') {
+      logger.warn(`LeetCode contest history fetch failed for ${trimmedHandle}`, {
+        error: contestRes.reason?.message,
+      });
+    }
     const contestRanking = contestData?.data?.userContestRanking;
     const contestHistory = contestData?.data?.userContestRankingHistory || [];
 
-    const rating = contestRanking?.rating ? Math.round(contestRanking.rating) : null;
+    const rating =
+      typeof contestRanking?.rating === 'number' && Number.isFinite(contestRanking.rating)
+        ? Math.round(contestRanking.rating)
+        : null;
 
     let maxRating = null;
     if (contestHistory.length > 0) {
       const attendedRatings = contestHistory
-        .filter((e) => e.attended && e.rating)
+        .filter(
+          (e) =>
+            e &&
+            e.attended &&
+            typeof e.rating === 'number' &&
+            Number.isFinite(e.rating)
+        )
         .map((e) => Math.round(e.rating));
       if (attendedRatings.length > 0) {
         maxRating = Math.max(...attendedRatings);
@@ -341,12 +376,19 @@ async function getContestDetailsAndProblems(contestId) {
       throw new Error(`LeetCode contest "${contestId}" not found`);
     }
 
+    const startSec = Number(contestData.startTime);
+    if (!Number.isFinite(startSec) || startSec <= 0) {
+      throw new Error(`LeetCode contest "${contestId}" has an invalid or missing start time`);
+    }
+    const parsedDur = Number(contestData.duration);
+    const duration = Number.isFinite(parsedDur) && parsedDur >= 0 ? Math.round(parsedDur) : 0;
+
     const contest = {
       platform: PLATFORM,
       contestId: contestId,
       name: contestData.title,
-      startTime: contestData.startTime ? new Date(contestData.startTime * 1000).toISOString() : new Date().toISOString(),
-      duration: contestData.duration || 0,
+      startTime: new Date(startSec * 1000).toISOString(),
+      duration,
     };
 
     const problems = [];
@@ -356,6 +398,7 @@ async function getContestDetailsAndProblems(contestId) {
           contestId: contestId,
           index: `Q${idx + 1}`,
           name: q.title || q.titleSlug,
+          slug: typeof q.titleSlug === 'string' ? q.titleSlug.trim() : '',
           rating: null,
           tags: [],
         });

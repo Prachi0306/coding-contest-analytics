@@ -1,5 +1,6 @@
 const { rateLimit, MemoryStore, ipKeyGenerator } = require('express-rate-limit');
 const redisConfig = require('../config/redis');
+const { prefixRedisKey } = require('../utils/redisNamespace');
 const logger = require('../utils/logger');
 
 const REDIS_INCREMENT_LUA = `
@@ -37,7 +38,7 @@ class RedisBackedRateLimitStore {
   }
 
   _buildKey(key) {
-    return `${this.prefix}:${key}`;
+    return prefixRedisKey(`${this.prefix}:${key}`);
   }
 
   _getReadyRedis() {
@@ -199,6 +200,20 @@ const resendLimiter = createRateLimiter({
   message: 'Too many resend attempts. Please try again later.',
 });
 
+const forgotPasswordLimiter = createRateLimiter({
+  name: 'auth-forgot-password',
+  windowMs: 15 * 60 * 1000,
+  max: 3,
+  message: 'Too many password reset requests. Please try again later.',
+});
+
+const resetPasswordLimiter = createRateLimiter({
+  name: 'auth-reset-password',
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: 'Too many password reset attempts. Please try again later.',
+});
+
 const changePasswordLimiter = createRateLimiter({
   name: 'auth-change-password',
   windowMs: 15 * 60 * 1000,
@@ -234,6 +249,8 @@ module.exports = {
   registerLimiter,
   verifyLimiter,
   resendLimiter,
+  forgotPasswordLimiter,
+  resetPasswordLimiter,
   changePasswordLimiter,
   accountMutationLimiter,
   syncLimiter,

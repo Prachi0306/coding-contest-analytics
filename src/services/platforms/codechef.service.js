@@ -185,6 +185,65 @@ function _parseSubmissions(data) {
 
 
 
+async function _fetchHtmlWithRetry(url, attempt = 0) {
+  try {
+    const response = await axios.get(url, {
+      timeout: REQUEST_TIMEOUT,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36',
+        Accept: 'text/html,application/xhtml+xml,application/xml',
+      },
+    });
+    return response;
+  } catch (error) {
+    const status = error.response?.status;
+    if (status === 404) {
+      const notFoundErr = new Error('CodeChef user not found');
+      notFoundErr.statusCode = 404;
+      throw notFoundErr;
+    }
+
+    if (attempt < MAX_RETRIES) {
+      const isRetryable =
+        !error.response ||
+        status >= 500 ||
+        status === 429 ||
+        error.code === 'ECONNABORTED' ||
+        error.code === 'ECONNRESET' ||
+        error.code === 'ETIMEDOUT';
+
+      if (isRetryable) {
+        const delay = RETRY_DELAY * Math.pow(2, attempt);
+        logger.warn(
+          `CodeChef profile HTML retry ${attempt + 1}/${MAX_RETRIES} in ${delay}ms`,
+          { error: error.message }
+        );
+        await _sleep(delay);
+        return _fetchHtmlWithRetry(url, attempt + 1);
+      }
+    }
+
+    throw error;
+  }
+}
+
+function _isCloudflareChallenge(html = '', status = 200) {
+  if (status === 403 || status === 429) return true;
+  return /cf-browser-verification|Just a moment\.\.\.|Attention Required!\s*\|\s*Cloudflare|Checking your browser before accessing/i.test(
+    html
+  );
+}
+
+function _hasValidProfileHtml(html = '', handle = '') {
+  if (/user-details-container|header-profile|rating-header|rating-data-section|Problems Solved|Fully Solved/i.test(html)) {
+    return true;
+  }
+  if (handle && new RegExp(`@${handle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i').test(html)) {
+    return true;
+  }
+  return false;
+}
+
 async function fetchProfile(handle) {
   if (!handle || typeof handle !== 'string' || !handle.trim()) {
     return _buildResponse({ handle: handle || '', status: 'failed', error: 'Invalid or empty CodeChef handle' });
@@ -193,50 +252,59 @@ async function fetchProfile(handle) {
   const trimmedHandle = handle.trim();
 
   try {
-    const rawHtmlResponse = await axios.get(`https://www.codechef.com/users/${trimmedHandle}`, {
-      timeout: REQUEST_TIMEOUT,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36',
-        'Accept': 'text/html,application/xhtml+xml,application/xml',
-      }
-    });
-
+    const rawHtmlResponse = await _fetchHtmlWithRetry(`https://www.codechef.com/users/${trimmedHandle}`);
     const rawHtml = rawHtmlResponse.data;
 
     if (!rawHtml || typeof rawHtml !== 'string') {
-        throw new Error('Invalid HTML received from CodeChef');
+      throw new Error('Invalid HTML received from CodeChef');
+    }
+
+    if (_isCloudflareChallenge(rawHtml, rawHtmlResponse.status)) {
+      const cfErr = new Error('CodeChef profile blocked by Cloudflare or rate limit.');
+      cfErr.statusCode = rawHtmlResponse.status === 403 ? 403 : 429;
+      throw cfErr;
     }
 
     let currentRating = null;
     let highestRating = null;
 
-    const ratingMatch = rawHtml.match(/class=["']rating-number["'][^>]*>(\d+)/i) || rawHtml.match(/class=["']rating["'][^>]*>(\d{3,})/i);
+    const ratingMatch =
+      rawHtml.match(/class=["']rating-number["'][^>]*>(\d+)/i) ||
+      rawHtml.match(/class=["']rating["'][^>]*>(\d{3,})/i);
     if (ratingMatch) currentRating = parseInt(ratingMatch[1], 10);
-    
+
     const maxRatingMatch = rawHtml.match(/Highest Rating\s*(\d+)/i);
     if (maxRatingMatch) highestRating = parseInt(maxRatingMatch[1], 10);
 
-    if (currentRating === null && highestRating === null) {
-         throw new Error(`CodeChef user "${trimmedHandle}" not found or layout changed`);
-    }
-
-    const tags = {};
     const submissions = [];
-    let contests = [];
-    
     const solvedMatch = rawHtml.match(/Fully Solved\s*\(\s*(\d+)/i);
     if (solvedMatch) {
-       submissions.push({ difficulty: 'fullySolved', count: parseInt(solvedMatch[1], 10) });
+      submissions.push({ difficulty: 'fullySolved', count: parseInt(solvedMatch[1], 10) });
+    }
+    const partialMatch = rawHtml.match(/Partially Solved\s*\(\s*(\d+)/i);
+    if (partialMatch) {
+      submissions.push({ difficulty: 'partiallySolved', count: parseInt(partialMatch[1], 10) });
     }
 
+    let contests = [];
     const historyMatch = rawHtml.match(/var all_rating = (\[.*?\]);/s);
     if (historyMatch) {
       try {
         const ratingData = JSON.parse(historyMatch[1]);
         contests = _parseContests(ratingData);
       } catch (err) {
-        logger.warn(`Codechef failed to parse native contest array for ${trimmedHandle}`);
+        logger.warn(`CodeChef failed to parse native contest array for ${trimmedHandle}`);
       }
+    }
+
+    // Distinguish valid unrated CodeChef profiles from 404/broken HTML
+    if (currentRating === null && highestRating === null && contests.length === 0) {
+      if (!_hasValidProfileHtml(rawHtml, trimmedHandle)) {
+        const notFoundErr = new Error(`CodeChef user "${trimmedHandle}" not found or layout unavailable`);
+        notFoundErr.statusCode = 404;
+        throw notFoundErr;
+      }
+      logger.info(`CodeChef user "${trimmedHandle}" found cleanly as unrated`);
     }
 
     return _buildResponse({
@@ -245,15 +313,23 @@ async function fetchProfile(handle) {
       maxRating: highestRating,
       contests,
       submissions,
-      tags,
+      tags: {},
     });
   } catch (error) {
     logger.error(`CodeChef platform service error for ${trimmedHandle}`, { error: error.message });
 
+    const status = error.statusCode || error.response?.status;
+    let safeMessage = 'Failed to fetch CodeChef profile. Please try again later.';
+    if (status === 404) {
+      safeMessage = `CodeChef user "${trimmedHandle}" not found.`;
+    } else if (status === 403 || status === 429) {
+      safeMessage = 'CodeChef public profile temporarily unavailable (rate limited or Cloudflare challenge).';
+    }
+
     return _buildResponse({
       handle: trimmedHandle,
       status: 'failed',
-      error: 'Codechef public profile blocked by Cloudflare (429) or User not found.',
+      error: safeMessage,
     });
   }
 }
@@ -265,12 +341,19 @@ async function getContestDetailsAndProblems(contestId) {
       throw new Error('CodeChef contest not found');
     }
 
+    const parsedStart = data.startDate ? new Date(data.startDate) : new Date(NaN);
+    if (Number.isNaN(parsedStart.getTime())) {
+      throw new Error('CodeChef contest has an invalid or missing start date');
+    }
+    const parsedDurMin = parseInt(data.duration, 10);
+    const duration = Number.isFinite(parsedDurMin) && parsedDurMin >= 0 ? parsedDurMin * 60 : 0;
+
     const contest = {
       platform: PLATFORM,
       contestId: data.code,
       name: data.name,
-      startTime: data.startDate ? new Date(data.startDate).toISOString() : new Date().toISOString(),
-      duration: data.duration ? parseInt(data.duration, 10) * 60 : 0,
+      startTime: parsedStart.toISOString(),
+      duration,
     };
 
     const problems = [];

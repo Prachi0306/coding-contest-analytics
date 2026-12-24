@@ -1,10 +1,25 @@
 const queues = require('./queues');
 const workers = require('./workers');
 const redisConfig = require('../config/redis');
+const { getRedisKeyPrefix } = require('../utils/redisNamespace');
 const logger = require('../utils/logger');
+
+const _shouldScheduleRecurringJobs = (options = {}) => {
+  if (typeof options.scheduleRecurring === 'boolean') {
+    return options.scheduleRecurring;
+  }
+  const raw = process.env.ENABLE_RECURRING_JOBS;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const normalized = String(raw).trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+    if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+  }
+  return !getRedisKeyPrefix();
+};
 
 const DEFAULT_RECOVERY_BASE_DELAY_MS = 5000;
 const DEFAULT_RECOVERY_MAX_DELAY_MS = 30000;
+const DEFAULT_AUTH_RECOVERY_DELAY_MS = 60000;
 
 let initialized = false;
 let initPromise = null;
@@ -41,16 +56,20 @@ const _scheduleRecovery = (options = {}) => {
     return;
   }
 
-  // Listen to shared Redis 'ready' event for immediate recovery when Redis reconnects
-  if (!recoveryReadyHandler && typeof redisConfig.getRedisConnection === 'function') {
+  const authError =
+    typeof redisConfig.hasRecentAuthError === 'function' && redisConfig.hasRecentAuthError();
+
+  // Attach 'ready' recovery listener only when not in an auth-failure loop
+  if (!authError && !recoveryReadyHandler && typeof redisConfig.getRedisConnection === 'function') {
     try {
       const sharedClient = redisConfig.getRedisConnection();
-      if (sharedClient && typeof sharedClient.once === 'function') {
+      if (sharedClient && sharedClient.status !== 'end' && typeof sharedClient.once === 'function') {
         recoveryClient = sharedClient;
         recoveryReadyHandler = () => {
+          const clientRef = recoveryClient;
           recoveryReadyHandler = null;
           recoveryClient = null;
-          if (!initialized && !shuttingDown) {
+          if (!initialized && !shuttingDown && clientRef && clientRef.status === 'ready') {
             void initJobSystem(options);
           }
         };
@@ -66,8 +85,9 @@ const _scheduleRecovery = (options = {}) => {
   }
 
   recoveryAttempts += 1;
-  const baseDelay = options.recoveryDelayMs || DEFAULT_RECOVERY_BASE_DELAY_MS;
-  const delay = Math.min(baseDelay * recoveryAttempts, DEFAULT_RECOVERY_MAX_DELAY_MS);
+  const delay = authError
+    ? (options.authRecoveryDelayMs || DEFAULT_AUTH_RECOVERY_DELAY_MS)
+    : Math.min((options.recoveryDelayMs || DEFAULT_RECOVERY_BASE_DELAY_MS) * recoveryAttempts, DEFAULT_RECOVERY_MAX_DELAY_MS);
 
   recoveryTimer = setTimeout(() => {
     recoveryTimer = null;
@@ -115,7 +135,11 @@ const initJobSystem = async (options = {}) => {
         queues.initQueues();
         workers.startWorkers();
         queues.setWorkersActive(true);
-        await queues.scheduleRecurringJobs();
+        if (_shouldScheduleRecurringJobs(options)) {
+          await queues.scheduleRecurringJobs();
+        } else {
+          logger.info('Skipping automatic recurring BullMQ jobs (ENABLE_RECURRING_JOBS disabled / namespaced staging)');
+        }
 
         if (shuttingDown) {
           throw new Error('Job system shutdown requested during initialization');

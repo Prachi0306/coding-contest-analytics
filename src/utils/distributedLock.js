@@ -1,5 +1,6 @@
 const crypto = require('crypto');
 const redisConfig = require('../config/redis');
+const { prefixRedisKey } = require('../utils/redisNamespace');
 const logger = require('../utils/logger');
 
 const RELEASE_LOCK_LUA = `
@@ -69,69 +70,72 @@ function _extendLocalLock(key, token, ttlMs) {
 async function acquireLock(lockKey, ttlMs = 60000) {
   const token = crypto.randomUUID();
   const safeTtl = Math.max(100, Number(ttlMs) || 60000);
+  const scopedKey = prefixRedisKey(lockKey);
   const redis = _getReadyRedis();
 
   if (redis) {
     try {
-      const ok = await _withTimeout(redis.set(lockKey, token, 'PX', safeTtl, 'NX'));
+      const ok = await _withTimeout(redis.set(scopedKey, token, 'PX', safeTtl, 'NX'));
       if (ok === 'OK') {
-        return { acquired: true, token, key: lockKey, backend: 'redis' };
+        return { acquired: true, token, key: scopedKey, backend: 'redis' };
       }
-      return { acquired: false, token: null, key: lockKey, backend: 'redis' };
+      return { acquired: false, token: null, key: scopedKey, backend: 'redis' };
     } catch (err) {
-      logger.debug(`Distributed lock Redis acquire fallback (${lockKey}): ${err.message}`);
+      logger.debug(`Distributed lock Redis acquire fallback (${scopedKey}): ${err.message}`);
     }
   }
 
-  const localOk = _acquireLocalLock(lockKey, token, safeTtl);
+  const localOk = _acquireLocalLock(scopedKey, token, safeTtl);
   return {
     acquired: localOk,
     token: localOk ? token : null,
-    key: lockKey,
+    key: scopedKey,
     backend: 'memory',
   };
 }
 
 async function releaseLock(lockKey, token, backend = 'auto') {
   if (!lockKey || !token) return false;
+  const scopedKey = prefixRedisKey(lockKey);
 
   if (backend === 'memory') {
-    return _releaseLocalLock(lockKey, token);
+    return _releaseLocalLock(scopedKey, token);
   }
 
   const redis = _getReadyRedis();
   if (redis && (backend === 'redis' || backend === 'auto')) {
     try {
-      const res = await _withTimeout(redis.eval(RELEASE_LOCK_LUA, 1, lockKey, token));
-      _releaseLocalLock(lockKey, token);
+      const res = await _withTimeout(redis.eval(RELEASE_LOCK_LUA, 1, scopedKey, token));
+      _releaseLocalLock(scopedKey, token);
       return Number(res) === 1;
     } catch (err) {
-      logger.debug(`Distributed lock Redis release fallback (${lockKey}): ${err.message}`);
+      logger.debug(`Distributed lock Redis release fallback (${scopedKey}): ${err.message}`);
     }
   }
 
-  return _releaseLocalLock(lockKey, token);
+  return _releaseLocalLock(scopedKey, token);
 }
 
 async function extendLock(lockKey, token, ttlMs = 60000, backend = 'auto') {
   if (!lockKey || !token) return false;
   const safeTtl = Math.max(100, Number(ttlMs) || 60000);
+  const scopedKey = prefixRedisKey(lockKey);
 
   if (backend === 'memory') {
-    return _extendLocalLock(lockKey, token, safeTtl);
+    return _extendLocalLock(scopedKey, token, safeTtl);
   }
 
   const redis = _getReadyRedis();
   if (redis && (backend === 'redis' || backend === 'auto')) {
     try {
-      const res = await _withTimeout(redis.eval(EXTEND_LOCK_LUA, 1, lockKey, token, String(safeTtl)));
+      const res = await _withTimeout(redis.eval(EXTEND_LOCK_LUA, 1, scopedKey, token, String(safeTtl)));
       return Number(res) === 1;
     } catch (err) {
-      logger.debug(`Distributed lock Redis extend fallback (${lockKey}): ${err.message}`);
+      logger.debug(`Distributed lock Redis extend fallback (${scopedKey}): ${err.message}`);
     }
   }
 
-  return _extendLocalLock(lockKey, token, safeTtl);
+  return _extendLocalLock(scopedKey, token, safeTtl);
 }
 
 async function withLock(lockKey, ttlMs, fn) {

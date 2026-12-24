@@ -54,6 +54,21 @@ const resendVerification = Joi.object({
   email: email.required().label('email'),
 });
 
+const forgotPassword = Joi.object({
+  email: email.required().label('email'),
+});
+
+const resetPassword = Joi.object({
+  email: email.optional().label('email'),
+  token: Joi.string().trim().min(1).max(256).required().label('token'),
+  newPassword: password.required().label('newPassword'),
+  confirmNewPassword: Joi.string()
+    .valid(Joi.ref('newPassword'))
+    .required()
+    .messages({ 'any.only': 'Passwords do not match' })
+    .label('confirmNewPassword'),
+});
+
 const updateUsername = Joi.object({
   username: username.required().label('username'),
 });
@@ -68,6 +83,8 @@ module.exports = {
   changePassword,
   verifyEmail,
   resendVerification,
+  forgotPassword,
+  resetPassword,
   updateUsername,
   updateAvatar,
 };

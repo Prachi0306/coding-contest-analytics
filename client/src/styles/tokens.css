@@ -1,0 +1,120 @@
+/* ─── Centralized Design Tokens ──────────────────────────────────────────────
+   Dark Developer-Telemetry Theme (single source of truth for colors, surfaces,
+   typography, spacing, borders, shadows, radii, and motion).
+   ─────────────────────────────────────────────────────────────────────────── */
+
+:root {
+  color-scheme: dark;
+
+  /* Typography */
+  --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
+
+  --text-xs: 0.72rem;
+  --text-sm: 0.82rem;
+  --text-base: 0.9rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.35rem;
+  --text-2xl: 1.75rem;
+  --text-hero: clamp(2.2rem, 5vw, 3.8rem);
+
+  --leading-tight: 1.15;
+  --leading-snug: 1.35;
+  --leading-normal: 1.6;
+
+  /* Backgrounds & Surfaces */
+  --bg-space: #070b1a;
+  --bg-deep: #0c1024;
+  --bg-surface: #0f142d;
+  --bg-surface-elevated: #141c3b;
+  --bg-card: rgba(15, 20, 45, 0.78);
+  --bg-card-solid: #0f142d;
+  --bg-card-hover: rgba(25, 32, 65, 0.88);
+  --bg-input: rgba(12, 16, 36, 0.85);
+  --bg-glass: rgba(10, 14, 35, 0.7);
+  --bg-glass-light: rgba(20, 28, 60, 0.55);
+
+  /* Text Hierarchy */
+  --text-primary: #eef2ff;
+  --text-secondary: #a0aec0;
+  --text-muted: #71829e;
+  --text-accent: #b4beff;
+
+  /* Brand & Semantic Colors */
+  --accent-primary: #7c5cfc;
+  --accent-primary-hover: #9b7fff;
+  --accent-gradient: linear-gradient(135deg, #6c5ce7, #8b5cf6, #a855f7);
+  --accent-gradient-warm: linear-gradient(135deg, #8b5cf6, #c084fc);
+  --accent-gradient-btn: linear-gradient(135deg, #7c5cfc, #a855f7, #c084fc);
+
+  --accent-green: #34d399;
+  --accent-red: #f87171;
+  --accent-yellow: #fbbf24;
+  --accent-gold: #f0b232;
+  --accent-cyan: #22d3ee;
+  --accent-orange: #fb923c;
+
+  --semantic-success-bg: rgba(52, 211, 153, 0.1);
+  --semantic-success-border: rgba(52, 211, 153, 0.26);
+  --semantic-danger-bg: rgba(248, 113, 113, 0.1);
+  --semantic-danger-border: rgba(248, 113, 113, 0.26);
+  --semantic-warning-bg: rgba(251, 191, 36, 0.1);
+  --semantic-warning-border: rgba(251, 191, 36, 0.26);
+  --semantic-info-bg: rgba(34, 211, 238, 0.1);
+  --semantic-info-border: rgba(34, 211, 238, 0.26);
+  --semantic-neutral-bg: rgba(148, 163, 184, 0.12);
+  --semantic-neutral-border: rgba(148, 163, 184, 0.24);
+
+  /* Platform Accent Tokens */
+  --color-codeforces: #6c5ce7;
+  --color-codeforces-text: #a78bfa;
+  --color-leetcode: #f0a030;
+  --color-codechef: #06b6d4;
+  --color-codechef-text: #22d3ee;
+
+  /* Borders & Focus */
+  --border-color: rgba(124, 92, 252, 0.15);
+  --border-glow: rgba(124, 92, 252, 0.4);
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --focus-ring-color: #a78bfa;
+  --focus-ring-shadow: 0 0 0 3px rgba(124, 92, 252, 0.28);
+
+  /* Shadows */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 10px 50px rgba(0, 0, 0, 0.55);
+  --shadow-glow: 0 0 30px rgba(124, 92, 252, 0.2);
+  --shadow-glow-lg: 0 0 60px rgba(124, 92, 252, 0.15);
+  --shadow-card: 0 4px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+
+  /* Transitions */
+  --transition-fast: 150ms ease;
+  --transition-base: 250ms cubic-bezier(0.4, 0, 0.2, 1);
+  --transition-slow: 400ms cubic-bezier(0.4, 0, 0.2, 1);
+
+  /* Radii */
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+  --radius-xl: 24px;
+  --radius-full: 9999px;
+
+  /* Spacing */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 64px;
+
+  /* Layout & Layers */
+  --container-max: 1200px;
+  --navbar-height: 68px;
+  --z-sticky: 100;
+  --z-dropdown: 1100;
+  --z-modal: 1200;
+  --z-toast: 1300;
+}

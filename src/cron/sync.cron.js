@@ -1,7 +1,21 @@
 const cron = require('node-cron');
 const cronService = require('../services/cron.service');
 const jobsIndex = require('../jobs');
+const { getRedisKeyPrefix } = require('../utils/redisNamespace');
 const logger = require('../utils/logger');
+
+const _shouldRunRecurringCron = (options = {}) => {
+  if (options.forceCron === true) {
+    return true;
+  }
+  const raw = process.env.ENABLE_RECURRING_JOBS;
+  if (raw !== undefined && raw !== null && String(raw).trim() !== '') {
+    const normalized = String(raw).trim().toLowerCase();
+    if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+    if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+  }
+  return !getRedisKeyPrefix();
+};
 
 
 
@@ -10,6 +24,11 @@ let startupSyncTimer = null;
 
 
 const initCronJobs = (options = {}) => {
+  if (!_shouldRunRecurringCron(options)) {
+    logger.info('[CRON] Skipping automatic recurring & startup contest sync (recurring jobs disabled for staging/namespace)');
+    return null;
+  }
+
   if (contestSyncTask) {
     logger.warn('[CRON] Cron jobs already initialized, skipping duplicate registration');
     return contestSyncTask;

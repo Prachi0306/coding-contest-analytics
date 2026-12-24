@@ -38,7 +38,9 @@ describe('CCA-205: Redis & BullMQ reliability', () => {
       const autoWorkerConn = redisConfig.createRedisConnection('worker-contests', { lazyConnect: true });
 
       expect(sharedConn.options.maxRetriesPerRequest).toBe(3);
+      expect(sharedConn.options.enableReadyCheck).toBe(true);
       expect(workerConn.options.maxRetriesPerRequest).toBeNull();
+      expect(workerConn.options.enableReadyCheck).toBe(true);
       expect(autoWorkerConn.options.maxRetriesPerRequest).toBeNull();
       expect(redisConfig.getTrackedConnectionCount()).toBe(3);
 
@@ -82,6 +84,82 @@ describe('CCA-205: Redis & BullMQ reliability', () => {
       expect(strategy(15)).toBe(15000);
       expect(strategy(50)).toBe(15000);
       expect(strategy(200)).toBe(15000);
+    });
+
+    test('defaultRetryStrategy backs off and stops after repeated auth failures without dropping transient retries', () => {
+      jest.resetModules();
+      const { defaultRetryStrategy, isRedisAuthError } = require('../../src/config/redis');
+
+      const authState = { authFailed: true };
+      const authStrategy = defaultRetryStrategy('shared', authState);
+      expect(authStrategy(1)).toBe(30000);
+      expect(authStrategy(2)).toBe(60000);
+      expect(authStrategy(3)).toBeNull();
+
+      expect(isRedisAuthError(new Error('WRONGPASS invalid username-password pair'))).toBe(true);
+      expect(isRedisAuthError(new Error('NOAUTH Authentication required.'))).toBe(true);
+      expect(isRedisAuthError(new Error('connect ECONNREFUSED 127.0.0.1:6379'))).toBe(false);
+    });
+
+    test('invalid credentials trigger neither ready event nor rapid retry loop', async () => {
+      const net = require('net');
+      let connectionCount = 0;
+      const server = net.createServer((socket) => {
+        connectionCount += 1;
+        socket.on('data', (chunk) => {
+          const text = chunk.toString('utf8');
+          if (/AUTH/i.test(text)) {
+            socket.write('-WRONGPASS invalid username-password pair\r\n');
+          } else {
+            socket.write('-NOAUTH Authentication required.\r\n');
+          }
+        });
+      });
+
+      await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const { port } = server.address();
+      const prevRedisUrl = process.env.REDIS_URL;
+      process.env.REDIS_URL = `redis://default:supersecret_do_not_log@127.0.0.1:${port}`;
+
+      try {
+        jest.resetModules();
+        const logger = require('../../src/utils/logger');
+        const infoSpy = jest.spyOn(logger, 'info');
+        const errSpy = jest.spyOn(logger, 'error');
+        const redisConfig = require('../../src/config/redis');
+        const jobSystem = require('../../src/jobs/index');
+
+        const ok = await jobSystem.initJobSystem({ recoveryDelayMs: 30, authRecoveryDelayMs: 5000 });
+        expect(ok).toBe(false);
+        expect(jobSystem.isJobSystemActive()).toBe(false);
+        expect(redisConfig.hasRecentAuthError()).toBe(true);
+
+        // Also test direct createRedisConnection('shared') on bad credentials
+        const sharedClient = redisConfig.getRedisConnection();
+        let readyFired = false;
+        sharedClient.on('ready', () => {
+          readyFired = true;
+        });
+
+        await new Promise((r) => setTimeout(r, 400));
+
+        expect(readyFired).toBe(false);
+        // Should only have seen the single probe + initial shared attempt (no 1-second loop)
+        expect(connectionCount).toBeLessThanOrEqual(2);
+        expect(infoSpy.mock.calls.some((c) => String(c[0]).includes('Redis shared: ready'))).toBe(false);
+        expect(errSpy).toHaveBeenCalled();
+        const errorText = errSpy.mock.calls.map((c) => JSON.stringify(c)).join('\n');
+        expect(errorText).not.toContain('supersecret_do_not_log');
+
+        await jobSystem.shutdownJobSystem();
+      } finally {
+        if (prevRedisUrl === undefined) {
+          delete process.env.REDIS_URL;
+        } else {
+          process.env.REDIS_URL = prevRedisUrl;
+        }
+        await new Promise((resolve) => server.close(resolve));
+      }
     });
 
     test('workers.startWorkers creates dedicated worker connections with maxRetriesPerRequest=null', async () => {

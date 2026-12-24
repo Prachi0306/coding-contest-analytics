@@ -33,6 +33,7 @@ const generateAuthTokens = (user) => {
     id: user._id,
     email: user.email,
     username: user.username,
+    tokenVersion: typeof user.tokenVersion === 'number' ? user.tokenVersion : 0,
   };
 
   const accessToken = generateToken(payload);

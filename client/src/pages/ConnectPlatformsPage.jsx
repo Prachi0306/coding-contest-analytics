@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { platformsAPI } from '../api';
 import useAuthStore from '../store/authStore';
+import { Alert, Button, Card, PageLoader } from '../components/ui';
 
 const PLATFORMS = [
   { key: 'codeforces', label: 'Codeforces', icon: '🟣', color: '#a78bfa', placeholder: 'e.g. tourist' },
@@ -69,8 +70,8 @@ export default function ConnectPlatformsPage() {
 
   if (loading) {
     return (
-      <div className="page" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-        <div className="spinner"></div>
+      <div className="page">
+        <PageLoader label="Loading platform status..." />
       </div>
     );
   }
@@ -78,7 +79,7 @@ export default function ConnectPlatformsPage() {
   return (
     <div className="page">
       <div className="container" style={{ maxWidth: '560px', margin: '0 auto', padding: '0 24px' }}>
-        <div className="card" style={{ padding: '36px 32px' }}>
+        <Card style={{ padding: '36px 32px' }}>
           <div style={{ textAlign: 'center', marginBottom: '32px' }}>
             <div style={{
               width: '80px',
@@ -95,7 +96,7 @@ export default function ConnectPlatformsPage() {
               🔗
             </div>
             <h1 style={{
-              fontFamily: "'Outfit', sans-serif",
+              fontFamily: "var(--font-display)",
               fontSize: '1.5rem',
               fontWeight: 700,
               marginBottom: '6px',
@@ -114,18 +115,19 @@ export default function ConnectPlatformsPage() {
             </p>
           </div>
 
-          {error && <div className="alert alert--error">{error}</div>}
-          {success && <div className="alert alert--success">{success}</div>}
+          <Alert variant="error" onDismiss={error ? () => setError('') : null}>{error}</Alert>
+          <Alert variant="success">{success}</Alert>
 
           <form onSubmit={handleSubmit}>
             {PLATFORMS.map((p) => (
               <div key={p.key} className="form-group" style={{ marginBottom: '20px' }}>
-                <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                <label htmlFor={`connect-${p.key}`} className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <span>{p.icon}</span>
                   <span style={{ color: p.color, fontWeight: 600 }}>{p.label}</span>
                   <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>Handle</span>
                 </label>
                 <input
+                  id={`connect-${p.key}`}
                   type="text"
                   className="form-input"
                   placeholder={p.placeholder}
@@ -145,26 +147,27 @@ export default function ConnectPlatformsPage() {
             ))}
 
             <div style={{ display: 'flex', gap: '12px', marginTop: '28px' }}>
-              <button
-                type="button"
-                className="btn btn--outline btn--lg"
+              <Button
+                variant="outline"
+                size="lg"
                 style={{ flex: 1 }}
                 onClick={handleSkip}
                 disabled={saving}
               >
                 Skip for now
-              </button>
-              <button
+              </Button>
+              <Button
                 type="submit"
-                className="btn btn--primary btn--lg"
+                variant="primary"
+                size="lg"
                 style={{ flex: 2 }}
-                disabled={saving}
+                loading={saving}
               >
-                {saving ? '⏳ Connecting...' : '🔗 Connect Accounts'}
-              </button>
+                {saving ? 'Connecting...' : '🔗 Connect Accounts'}
+              </Button>
             </div>
           </form>
-        </div>
+        </Card>
       </div>
     </div>
   );

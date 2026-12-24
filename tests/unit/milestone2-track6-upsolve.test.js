@@ -1,0 +1,743 @@
+const fs = require('fs');
+const path = require('path');
+const request = require('supertest');
+const esbuild = require('../../client/node_modules/esbuild');
+
+jest.mock('../../src/config/redis', () => ({
+  getRedisConnection: jest.fn(() => null),
+  createRedisConnection: jest.fn(() => null),
+  createWorkerRedisConnection: jest.fn(() => null),
+  isRedisAvailable: jest.fn(async () => false),
+  closeRedisConnections: jest.fn(async () => {}),
+  hasRecentAuthError: jest.fn(() => false),
+}));
+
+jest.mock('bullmq', () => {
+  const actual = jest.requireActual('bullmq');
+  return {
+    ...actual,
+    Worker: jest.fn((queueName, processor) => ({
+      name: queueName,
+      processor,
+      on: jest.fn(),
+      close: jest.fn(async () => {}),
+    })),
+  };
+});
+
+const createApp = require('../../src/app');
+const Contest = require('../../src/models/Contest');
+const Problem = require('../../src/models/Problem');
+const Submission = require('../../src/models/Submission');
+const User = require('../../src/models/User');
+const upsolvingService = require('../../src/services/upsolving.service');
+const codeforcesService = require('../../src/services/platforms/codeforces.service');
+const leetcodeService = require('../../src/services/platforms/leetcode.service');
+const codechefService = require('../../src/services/platforms/codechef.service');
+const cacheMiddleware = require('../../src/middleware/cache.middleware');
+const { generateAuthTokens } = require('../../src/utils/jwt');
+const { resetAllRateLimiters } = require('../../src/middleware/rateLimiter');
+
+const CLIENT_ROOT = path.resolve(__dirname, '../../client');
+
+function loadClientModule(relPath, customRequireMap = {}) {
+  const absPath = path.join(CLIENT_ROOT, relPath);
+  const source = fs.readFileSync(absPath, 'utf8');
+  const rewritten = source.replace(/import\.meta\.env/g, JSON.stringify({ VITE_API_URL: '/api' }));
+  const { code } = esbuild.transformSync(rewritten, {
+    loader: absPath.endsWith('.jsx') ? 'jsx' : 'js',
+    format: 'cjs',
+    target: 'node18',
+    jsx: 'automatic',
+  });
+
+  const mod = { exports: {} };
+  const localRequire = (specifier) => {
+    if (Object.prototype.hasOwnProperty.call(customRequireMap, specifier)) {
+      return customRequireMap[specifier];
+    }
+    try {
+      return require(require.resolve(specifier, { paths: [path.dirname(absPath), path.join(CLIENT_ROOT, 'node_modules')] }));
+    } catch {
+      return require(specifier);
+    }
+  };
+
+  const fn = new Function('require', 'module', 'exports', '__filename', '__dirname', code);
+  fn(localRequire, mod, mod.exports, absPath, path.dirname(absPath));
+  return mod.exports;
+}
+
+describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Frontend)', () => {
+  beforeEach(async () => {
+    await resetAllRateLimiters();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  describe('1. Problem classification, submission capability & duplicate prevention', () => {
+    it('classifies solved_during, upsolved, attempted-unsolved, unattempted, and dedupes problem entries cleanly', async () => {
+      const contest = {
+        _id: '507f1f77bcf86cd799439101',
+        contestId: '2060',
+        name: 'Codeforces Round 998',
+        platform: 'codeforces',
+        startTime: new Date('2026-10-01T10:00:00Z'),
+        duration: 7200,
+      };
+      jest.spyOn(Contest, 'findById').mockResolvedValue(contest);
+      jest.spyOn(Problem, 'find').mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { _id: 'p2', problemId: 'B', index: 'B', name: 'Prob B', platform: 'codeforces', difficulty: '1200' },
+          { _id: 'p1', problemId: 'A', index: 'A', name: 'Prob A', platform: 'codeforces', difficulty: '800' },
+          { _id: 'p1_dup', problemId: 'A', index: 'A', name: 'Prob A', platform: 'codeforces', difficulty: '800' },
+          { _id: 'p3', problemId: 'C', index: 'C', name: 'Prob C', platform: 'codeforces', difficulty: '1600' },
+          { _id: 'p4', problemId: 'D', index: 'D', name: 'Prob D', platform: 'codeforces', difficulty: '1900' },
+        ]),
+      });
+      jest.spyOn(Submission, 'find').mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { externalSubmissionId: '10', problemId: 'A', verdict: 'OK', isDuringContest: true, timestamp: new Date('2026-10-01T10:15:00Z') },
+          { externalSubmissionId: '11', problemId: 'B', verdict: 'WRONG_ANSWER', isDuringContest: true, timestamp: new Date('2026-10-01T10:40:00Z') },
+          { externalSubmissionId: '12', problemId: 'B', verdict: 'OK', isDuringContest: false, timestamp: new Date('2026-10-02T09:00:00Z') },
+          { externalSubmissionId: '13', problemId: 'C', verdict: 'WRONG_ANSWER', isDuringContest: true, timestamp: new Date('2026-10-01T11:20:00Z') },
+        ]),
+      });
+
+      const list = await upsolvingService.getUpsolveList('507f1f77bcf86cd799439001', contest._id, {
+        activeHandle: 'alice_cf',
+      });
+
+      expect(list.available).toBe(true);
+      expect(list.submissionHistoryAvailable).toBe(true);
+      expect(list.totalProblems).toBe(4);
+      expect(list.solvedDuringContest.map((p) => p.problemId)).toEqual(['A']);
+      expect(list.upsolvedAfter.map((p) => p.problemId)).toEqual(['B']);
+      expect(list.unsolved.map((p) => p.problemId)).toEqual(['C']);
+      expect(list.unattempted.map((p) => p.problemId)).toEqual(['D']);
+      expect(list.unknownStatus).toEqual([]);
+      expect(list.totalAttempts).toBe(4);
+    });
+
+    it('treats missing submission history (LeetCode/CodeChef/unconfigured CF handle) as unknownStatus instead of falsely unattempted', async () => {
+      const lcContest = {
+        _id: '507f1f77bcf86cd799439102',
+        contestId: 'weekly-contest-430',
+        name: 'Weekly Contest 430',
+        platform: 'leetcode',
+        startTime: new Date('2026-10-05T02:30:00Z'),
+        duration: 5400,
+      };
+      jest.spyOn(Contest, 'findById').mockResolvedValue(lcContest);
+      jest.spyOn(Problem, 'find').mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { _id: 'lc1', problemId: 'Q1', index: 'Q1', name: 'Two Sum Plus', platform: 'leetcode', url: 'https://leetcode.com/problems/two-sum-plus/' },
+          { _id: 'lc2', problemId: 'Q2', index: 'Q2', name: 'Tree Paths', platform: 'leetcode', url: 'https://leetcode.com/problems/tree-paths/' },
+        ]),
+      });
+      jest.spyOn(Submission, 'find').mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { externalSubmissionId: undefined, problemId: 'Q1', verdict: 'OK', isDuringContest: false, timestamp: new Date('2026-10-06T00:00:00Z') },
+        ]),
+      });
+
+      const list = await upsolvingService.getUpsolveList('507f1f77bcf86cd799439001', lcContest._id);
+      expect(list.available).toBe(true);
+      expect(list.submissionHistoryAvailable).toBe(false);
+      expect(list.submissionHistoryReason).toMatch(/LeetCode/i);
+      expect(list.upsolvedAfter.map((p) => p.problemId)).toEqual(['Q1']);
+      expect(list.unattempted).toEqual([]);
+      expect(list.unknownStatus.map((p) => p.problemId)).toEqual(['Q2']);
+    });
+
+    it('syncContestProblems uses proper platform URLs, avoids fake problem timestamps, and preserves manual data on submission failure', async () => {
+      jest.spyOn(User, 'findById').mockResolvedValue({
+        _id: '507f1f77bcf86cd799439001',
+        platformHandles: { codeforces: 'alice_cf', leetcode: '', codechef: '' },
+        handles: { codeforces: 'alice_cf', leetcode: '' },
+      });
+      jest.spyOn(Contest, 'findOne').mockReturnValue({
+        select: () => ({ lean: async () => null }),
+      });
+      jest.spyOn(Contest, 'findOneAndUpdate').mockResolvedValue({
+        _id: '507f1f77bcf86cd799439103',
+        contestId: 'weekly-contest-430',
+        name: 'Weekly Contest 430',
+        platform: 'leetcode',
+        startTime: new Date('2026-10-05T02:30:00Z'),
+      });
+      jest.spyOn(leetcodeService, 'getContestDetailsAndProblems').mockResolvedValue({
+        contest: {
+          platform: 'leetcode',
+          contestId: 'weekly-contest-430',
+          name: 'Weekly Contest 430',
+          startTime: '2026-10-05T02:30:00.000Z',
+          duration: 5400,
+        },
+        problems: [
+          { contestId: 'weekly-contest-430', index: 'Q1', name: 'Find Peak', slug: 'find-peak', rating: null },
+        ],
+      });
+      const probBulkSpy = jest.spyOn(Problem, 'bulkWrite').mockResolvedValue({ upsertedCount: 1 });
+
+      const res = await upsolvingService.syncContestProblems('507f1f77bcf86cd799439001', 'leetcode', 'weekly-contest-430');
+      expect(res.problemsAdded).toBe(1);
+      expect(res.submissionSyncWarning).toMatch(/LeetCode/i);
+      const savedOp = probBulkSpy.mock.calls[0][0][0].updateOne;
+      expect(savedOp.update.$set.url).toBe('https://leetcode.com/problems/find-peak/');
+      expect(savedOp.update.$set.difficulty).toBe('');
+
+      // Live/non-ended contest cannot be synced for upsolve
+      jest.spyOn(Contest, 'findOne').mockReturnValueOnce({
+        select: () => ({
+          lean: async () => ({
+            _id: 'live1',
+            contestId: '2999',
+            platform: 'codeforces',
+            startTime: new Date(Date.now() - 10000),
+            duration: 7200,
+          }),
+        }),
+      });
+      await expect(
+        upsolvingService.syncContestProblems('507f1f77bcf86cd799439001', 'codeforces', '2999')
+      ).rejects.toMatchObject({ statusCode: 400 });
+
+      // Codeforces external submission API failure returns warning while keeping synced problem list intact
+      jest.spyOn(Contest, 'findOne').mockReturnValue({
+        select: () => ({
+          lean: async () => ({
+            _id: '507f1f77bcf86cd799439104',
+            contestId: '2050',
+            platform: 'codeforces',
+            name: 'CF Round 2050',
+            startTime: new Date('2026-10-01T10:00:00Z'),
+            duration: 7200,
+          }),
+        }),
+      });
+      jest.spyOn(codeforcesService, 'getContestDetailsAndProblems').mockResolvedValue({
+        contest: { platform: 'codeforces', contestId: '2050', name: 'CF Round 2050', startTime: '2026-10-01T10:00:00Z', duration: 7200 },
+        problems: [{ contestId: '2050', index: 'A', name: 'Prob A', rating: 800 }],
+      });
+      jest.spyOn(codeforcesService, 'getUserContestSubmissions').mockRejectedValue(new Error('CF API 503'));
+      const cfSync = await upsolvingService.syncContestProblems('507f1f77bcf86cd799439001', 'codeforces', '2050');
+      expect(cfSync.problemsAdded).toBe(1);
+      expect(cfSync.submissionSyncWarning).toMatch(/CF API 503/);
+    });
+  });
+
+  describe('2. Recommendations filtering, sorting, pagination & ownership security', () => {
+    it('filters by status/difficulty/search before pagination, excludes solved & unknown-history problems, and sorts deterministically', async () => {
+      const cf1 = { _id: '507f1f77bcf86cd799439201', contestId: '2050', name: 'CF 2050', platform: 'codeforces', startTime: new Date('2026-10-10T10:00:00Z'), duration: 7200 };
+      const lc1 = { _id: '507f1f77bcf86cd799439202', contestId: 'weekly-430', name: 'LC 430', platform: 'leetcode', startTime: new Date('2026-10-12T02:30:00Z'), duration: 5400 };
+
+      jest.spyOn(Submission, 'find').mockReturnValue({
+        sort: () => ({
+          lean: async () => [
+            // Solved during CF 2050 A (excluded from recommendations)
+            { contestId: cf1._id, externalSubmissionId: '1', problemId: 'A', handle: 'alice_cf', verdict: 'OK', isDuringContest: true, timestamp: new Date('2026-10-10T10:15:00Z') },
+            // Attempted & unsolved B (priority 1)
+            { contestId: cf1._id, externalSubmissionId: '2', problemId: 'B', handle: 'alice_cf', verdict: 'WRONG_ANSWER', isDuringContest: true, timestamp: new Date('2026-10-10T10:45:00Z') },
+            // LeetCode Q1 manual unsolved (included as attempted/unsolved=1); Q2 untouched stays unknown (excluded)
+            { contestId: lc1._id, problemId: 'Q1', verdict: 'MANUAL_UNSOLVED', isDuringContest: false, timestamp: new Date('2026-10-13T10:00:00Z') },
+          ],
+        }),
+      });
+      jest.spyOn(Contest, 'find').mockReturnValue({
+        select: () => ({ lean: async () => [cf1, lc1] }),
+      });
+      jest.spyOn(Problem, 'find').mockReturnValue({
+        sort: () => ({
+          lean: async () => [
+            { _id: 'pa', contestId: cf1._id, problemId: 'A', index: 'A', name: 'Alpha', platform: 'codeforces', difficulty: '800' },
+            { _id: 'pb', contestId: cf1._id, problemId: 'B', index: 'B', name: 'Beta Graph', platform: 'codeforces', difficulty: '1400' },
+            { _id: 'pc', contestId: cf1._id, problemId: 'C', index: 'C', name: 'Gamma DP', platform: 'codeforces', difficulty: '1900' },
+            { _id: 'pd', contestId: cf1._id, problemId: 'D', index: 'D', name: 'Delta Unrated', platform: 'codeforces', difficulty: '' },
+            { _id: 'lq1', contestId: lc1._id, problemId: 'Q1', index: 'Q1', name: 'LC Tagged Unsolved', platform: 'leetcode', difficulty: '' },
+            { _id: 'lq2', contestId: lc1._id, problemId: 'Q2', index: 'Q2', name: 'LC Unknown Status', platform: 'leetcode', difficulty: '' },
+          ],
+        }),
+      });
+
+      const allRecs = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        page: 1,
+        limit: 10,
+      });
+      // Attempted unsolved (B, Q1) come first, followed by CF unattempted (C, D). A (solved) and Q2 (unknown LC) excluded!
+      expect(allRecs.total).toBe(4);
+      expect(allRecs.recommendations.map((r) => `${r.problemId}:${r.status}`)).toEqual([
+        'Q1:unsolved',
+        'B:unsolved',
+        'C:unattempted',
+        'D:unattempted',
+      ]);
+
+      // Difficulty + search filter + pagination
+      const hardRecs = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        platform: 'codeforces',
+        difficulty: 'hard',
+        search: 'dp',
+        page: 1,
+        limit: 1,
+      });
+      expect(hardRecs.total).toBe(1);
+      expect(hardRecs.recommendations[0].problemId).toBe('C');
+
+      // Paginated page 2 slice
+      const p2 = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        page: 2,
+        limit: 2,
+      });
+      expect(p2.recommendations.map((r) => r.problemId)).toEqual(['C', 'D']);
+    });
+
+    it('enforces Joi validation, user isolation against spoofed params, and clears user cache on mutations', async () => {
+      const app = createApp();
+      const authUserId = '507f1f77bcf86cd799439001';
+      const victimUserId = '507f1f77bcf86cd799439999';
+      const contestId = '507f1f77bcf86cd799439101';
+
+      jest.spyOn(User, 'findById').mockReturnValue({
+        select: jest.fn().mockResolvedValue({
+          _id: authUserId,
+          id: authUserId,
+          email: 'u@example.com',
+          username: 'u1',
+          isActive: true,
+          isVerified: true,
+          tokenVersion: 0,
+        }),
+      });
+      const token = generateAuthTokens({ _id: authUserId, email: 'u@example.com', username: 'u1', tokenVersion: 0 }).accessToken;
+
+      // Validation rejects malformed query/params/body
+      expect((await request(app).get('/api/upsolve/recommendations?platform=topcoder').set('Authorization', `Bearer ${token}`)).status).toBe(422);
+      expect((await request(app).get('/api/upsolve/recommendations?page=0').set('Authorization', `Bearer ${token}`)).status).toBe(422);
+      expect((await request(app).get('/api/upsolve/recommendations?sortBy=evil').set('Authorization', `Bearer ${token}`)).status).toBe(422);
+      expect((await request(app).put(`/api/upsolve/${contestId}/A`).set('Authorization', `Bearer ${token}`).send({ status: 'hacked' })).status).toBe(422);
+
+      const recSpy = jest.spyOn(upsolvingService, 'getUpsolveRecommendations').mockResolvedValue({
+        recommendations: [],
+        total: 0,
+        page: 1,
+        limit: 20,
+        totalPages: 1,
+      });
+      // Unrecognized/spoofed userId stripped by Joi validation; service receives authenticated authUserId only
+      const recRes = await request(app)
+        .get(`/api/upsolve/recommendations?platform=codeforces&status=unsolved&userId=${victimUserId}`)
+        .set('Authorization', `Bearer ${token}`);
+      expect(recRes.status).toBe(200);
+      expect(recSpy).toHaveBeenCalledWith(
+        authUserId,
+        expect.not.objectContaining({ userId: victimUserId })
+      );
+
+      // Mutation clears user cache & uses authenticated authUserId exclusively
+      const updateSpy = jest.spyOn(upsolvingService, 'updateSolveStatus').mockResolvedValue({ _id: 'sub1', verdict: 'OK' });
+      const clearUserCacheSpy = jest.spyOn(cacheMiddleware, 'clearUserCache').mockResolvedValue();
+      const putRes = await request(app)
+        .put(`/api/upsolve/${contestId}/A`)
+        .set('Authorization', `Bearer ${token}`)
+        .send({ status: 'solved', userId: victimUserId });
+      expect(putRes.status).toBe(200);
+      expect(updateSpy).toHaveBeenCalledWith(authUserId, contestId, 'A', 'solved', false);
+      expect(clearUserCacheSpy).toHaveBeenCalledWith(authUserId);
+    });
+  });
+
+  describe('3. Frontend upsolveUtils & UpsolvePage request races, toggles, and states', () => {
+    function loadUpsolveUtils() {
+      const contestUtils = loadClientModule('src/utils/contestUtils.js');
+      return loadClientModule('src/utils/upsolveUtils.js', { './contestUtils': contestUtils });
+    }
+
+    it('filterEndedContests and resolveProblemUrl handle boundaries and safe URL construction', () => {
+      const utils = loadUpsolveUtils();
+      const nowMs = new Date('2026-12-24T12:00:00Z').getTime();
+
+      const ended = utils.filterEndedContests(
+        [
+          { _id: 'ended', startTime: '2026-12-24T10:00:00Z', duration: 7200 },
+          { _id: 'live', startTime: '2026-12-24T11:00:00Z', duration: 7200 },
+          { _id: 'bad', startTime: null, duration: 7200 },
+        ],
+        nowMs
+      );
+      expect(ended.map((c) => c._id)).toEqual(['ended']);
+
+      expect(utils.resolveProblemUrl({ platform: 'codeforces', problemId: 'C' }, { platform: 'codeforces', contestId: '2050' })).toBe(
+        'https://codeforces.com/contest/2050/problem/C'
+      );
+      expect(utils.resolveProblemUrl({ platform: 'leetcode', problemId: 'Q1', url: 'https://leetcode.com/problems/two-sum/' }, {})).toBe(
+        'https://leetcode.com/problems/two-sum/'
+      );
+      expect(utils.resolveProblemUrl({ platform: 'leetcode', problemId: 'Q1', url: 'javascript:alert(1)' }, {})).toBe('');
+    });
+
+    function mountUpsolvePage({
+      getContestsImpl,
+      getStatsImpl,
+      getUpsolveListImpl,
+      getRecommendationsImpl,
+      updateSolveStatusImpl = jest.fn(async () => ({ data: { submission: {} } })),
+      syncContestImpl = jest.fn(async () => ({ data: { success: true } })),
+      getPublicContestsImpl = jest.fn(async () => ({ data: { contests: [] } })),
+    }) {
+      const stateSlots = [];
+      const refSlots = [];
+      const effectSlots = [];
+      const memoSlots = [];
+
+      const shallowEqualDeps = (a, b) => {
+        if (!a || !b || a.length !== b.length) return false;
+        return a.every((v, i) => Object.is(v, b[i]));
+      };
+
+      const utils = loadUpsolveUtils();
+      const mockToast = { success: jest.fn(), error: jest.fn(), warning: jest.fn(), info: jest.fn() };
+      const PassthroughComp = (props) => ({ type: props.id || 'comp', props });
+      const FragmentSym = Symbol('Fragment');
+
+      let cursor = { s: 0, r: 0, e: 0, m: 0 };
+      let currentTree = null;
+      let isMounted = true;
+      let pendingRender = false;
+
+      const mockReact = {
+        Fragment: FragmentSym,
+        useState: (init) => {
+          const idx = cursor.s++;
+          if (!(idx in stateSlots)) stateSlots[idx] = typeof init === 'function' ? init() : init;
+          const setter = (valOrFn) => {
+            const nextVal = typeof valOrFn === 'function' ? valOrFn(stateSlots[idx]) : valOrFn;
+            if (!Object.is(stateSlots[idx], nextVal)) {
+              stateSlots[idx] = nextVal;
+              if (isMounted && !pendingRender) {
+                pendingRender = true;
+                queueMicrotask(() => {
+                  pendingRender = false;
+                  if (isMounted) renderCycle();
+                });
+              }
+            }
+          };
+          return [stateSlots[idx], setter];
+        },
+        useRef: (init) => {
+          const idx = cursor.r++;
+          if (!(idx in refSlots)) refSlots[idx] = { current: init };
+          return refSlots[idx];
+        },
+        useEffect: (cb, deps) => {
+          const idx = cursor.e++;
+          effectSlots[idx] = { ...(effectSlots[idx] || {}), pendingCb: cb, deps };
+        },
+        useCallback: (fn, deps) => {
+          const idx = cursor.m++;
+          const prev = memoSlots[idx];
+          if (!prev || !shallowEqualDeps(prev.deps, deps)) memoSlots[idx] = { val: fn, deps };
+          return memoSlots[idx].val;
+        },
+        useMemo: (fn, deps) => {
+          const idx = cursor.m++;
+          const prev = memoSlots[idx];
+          if (!prev || !shallowEqualDeps(prev.deps, deps)) memoSlots[idx] = { val: fn(), deps };
+          return memoSlots[idx].val;
+        },
+      };
+
+      const jsxRuntime = {
+        Fragment: FragmentSym,
+        jsx: (type, props, key) => (typeof type === 'function' ? type({ ...props, key }) : { type, props, key }),
+        jsxs: (type, props, key) => (typeof type === 'function' ? type({ ...props, key }) : { type, props, key }),
+      };
+
+      const UpsolvePage = loadClientModule('src/pages/UpsolvePage.jsx', {
+        react: mockReact,
+        'react/jsx-runtime': jsxRuntime,
+        'react/jsx-dev-runtime': jsxRuntime,
+        '../api': {
+          upsolveAPI: {
+            getContests: getContestsImpl,
+            getStats: getStatsImpl,
+            getUpsolveList: getUpsolveListImpl,
+            getRecommendations: getRecommendationsImpl,
+            updateSolveStatus: updateSolveStatusImpl,
+            syncContest: syncContestImpl,
+          },
+          contestAPI: {
+            getContests: getPublicContestsImpl,
+          },
+        },
+        '../utils/upsolveUtils': utils,
+        '../components/ui': {
+          Alert: PassthroughComp,
+          Badge: PassthroughComp,
+          Button: PassthroughComp,
+          Card: PassthroughComp,
+          CustomDropdown: PassthroughComp,
+          EmptyState: PassthroughComp,
+          ErrorBanner: PassthroughComp,
+          PageLoader: PassthroughComp,
+          PlatformBadge: PassthroughComp,
+          useToast: () => mockToast,
+        },
+      }).default;
+
+      function renderCycle() {
+        cursor = { s: 0, r: 0, e: 0, m: 0 };
+        currentTree = UpsolvePage();
+        for (let i = 0; i < effectSlots.length; i++) {
+          const slot = effectSlots[i];
+          if (!slot || !slot.pendingCb) continue;
+          if (!slot.hasRun || !shallowEqualDeps(slot.lastDeps, slot.deps)) {
+            if (typeof slot.cleanup === 'function') slot.cleanup();
+            slot.cleanup = slot.pendingCb();
+            slot.lastDeps = slot.deps;
+            slot.hasRun = true;
+          }
+          slot.pendingCb = null;
+        }
+      }
+
+      renderCycle();
+
+      function walkAll(node, pred, out = []) {
+        if (!node || typeof node !== 'object') return out;
+        if (pred(node)) out.push(node);
+        if (node.props && pred(node.props)) out.push(node.props);
+        if (Array.isArray(node)) node.forEach((n) => walkAll(n, pred, out));
+        if (node.props?.children) walkAll(node.props.children, pred, out);
+        if (node.children) walkAll(node.children, pred, out);
+        return out;
+      }
+
+      return {
+        findAll: (pred) => walkAll(currentTree, pred),
+        flushMicrotasks: async () => {
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+          await Promise.resolve();
+        },
+        getStateSnapshot: () => ({
+          contests: stateSlots[0],
+          selectedContest: stateSlots[1],
+          upsolveData: stateSlots[2],
+          stats: stateSlots[3],
+          loading: stateSlots[4],
+          hasLoadedInitial: stateSlots[5],
+          initialError: stateSlots[6],
+          listError: stateSlots[8],
+          togglingProblemKeys: stateSlots[9],
+        }),
+        toast: mockToast,
+        unmount: () => {
+          isMounted = false;
+          for (const slot of effectSlots) {
+            if (slot && typeof slot.cleanup === 'function') slot.cleanup();
+          }
+        },
+      };
+    }
+
+    it('rejects stale recommendation/contest-tab responses and prevents duplicate toggle clicks while updating on success', async () => {
+      const recDeferreds = {};
+      const recMock = jest.fn((params) => {
+        let resolve;
+        const p = new Promise((res) => { resolve = res; });
+        recDeferreds[`${params.platform}:${params.difficulty || ''}:${params.page}`] = { resolve };
+        return p;
+      });
+
+      const listDeferreds = {};
+      const listMock = jest.fn((cid) => {
+        let resolve;
+        const p = new Promise((res) => { resolve = res; });
+        listDeferreds[cid] = { resolve };
+        return p;
+      });
+
+      let resolveToggle;
+      const updateMock = jest.fn(() => new Promise((res) => { resolveToggle = res; }));
+
+      const h = mountUpsolvePage({
+        getContestsImpl: jest.fn().mockResolvedValue({
+          data: {
+            contests: [
+              { _id: 'c1', contestId: '2050', name: 'CF 2050', platform: 'codeforces' },
+              { _id: 'c2', contestId: 'weekly-430', name: 'LC 430', platform: 'leetcode' },
+            ],
+          },
+        }),
+        getStatsImpl: jest.fn().mockResolvedValue({
+          data: { totalContests: 2, totalSolvedDuringContest: 1, totalUpsolved: 0, totalUnsolved: 1 },
+        }),
+        getUpsolveListImpl: listMock,
+        getRecommendationsImpl: recMock,
+        updateSolveStatusImpl: updateMock,
+      });
+      await h.flushMicrotasks();
+
+      // Switch recommendation platform while initial rec query is still pending
+      h.findAll((n) => n.id === 'upsolve-rec-platform')[0].onChange('codeforces');
+      await h.flushMicrotasks();
+
+      // Resolve newer codeforces rec first, then stale 'all' rec -> newer wins!
+      recDeferreds['codeforces::1'].resolve({
+        data: {
+          recommendations: [{ contestId: 'c1', externalContestId: '2050', platform: 'codeforces', problemId: 'C', index: 'C', name: 'Fresh CF Rec', status: 'unattempted' }],
+          total: 1,
+          page: 1,
+          totalPages: 1,
+        },
+      });
+      recDeferreds['all::1'].resolve({
+        data: {
+          recommendations: [{ contestId: 'c_stale', platform: 'codechef', problemId: 'OLD', name: 'Stale CC Rec', status: 'unsolved' }],
+          total: 1,
+          page: 1,
+          totalPages: 1,
+        },
+      });
+      await h.flushMicrotasks();
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Fresh CF Rec');
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).not.toContain('Stale CC Rec');
+
+      // Switch to contest tab c2 while c1 is pending; resolve c2 first then c1 -> c2 stays active!
+      h.findAll((n) => n.role === 'tab' && JSON.stringify(n.children).includes('LC 430'))[0].onClick();
+      await h.flushMicrotasks();
+      listDeferreds.c2.resolve({
+        data: {
+          available: true,
+          submissionHistoryAvailable: false,
+          submissionHistoryReason: 'LeetCode unavailable',
+          contest: { _id: 'c2', contestId: 'weekly-430', name: 'LC 430', platform: 'leetcode' },
+          totalProblems: 1,
+          solvedDuringContest: [],
+          upsolvedAfter: [],
+          unsolved: [],
+          unattempted: [],
+          unknownStatus: [{ problemId: 'Q1', index: 'Q1', name: 'LC Unknown Problem', status: 'unknown' }],
+        },
+      });
+      listDeferreds.c1.resolve({
+        data: {
+          available: true,
+          contest: { _id: 'c1', name: 'Stale CF 2050', platform: 'codeforces' },
+          totalProblems: 1,
+          unsolved: [{ problemId: 'A', name: 'Stale CF Prob' }],
+        },
+      });
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().selectedContest).toBe('c2');
+      expect(h.getStateSnapshot().upsolveData.unknownStatus[0].name).toBe('LC Unknown Problem');
+
+      // Duplicate toggle clicks on Q1 fire only ONE API call until resolved
+      const toggleBtn = h.findAll((n) => n['aria-label'] === 'Mark Solved for LC Unknown Problem')[0];
+      toggleBtn.onClick();
+      toggleBtn.onClick();
+      expect(updateMock).toHaveBeenCalledTimes(1);
+      expect(updateMock).toHaveBeenCalledWith('c2', 'Q1', { status: 'solved', solvedDuringContest: false });
+
+      resolveToggle({ data: { submission: { verdict: 'OK' } } });
+      await h.flushMicrotasks();
+      // Resolve follow-up refreshes triggered after toggle
+      const latestRecCalls = Object.keys(recDeferreds);
+      recDeferreds[latestRecCalls[latestRecCalls.length - 1]].resolve({
+        data: { recommendations: [], total: 0, page: 1, totalPages: 1 },
+      });
+      if (listMock.mock.calls.length >= 3) {
+        listDeferreds.c2.resolve({
+          data: {
+            available: true,
+            submissionHistoryAvailable: false,
+            contest: { _id: 'c2', name: 'LC 430', platform: 'leetcode' },
+            totalProblems: 1,
+            upsolvedAfter: [{ problemId: 'Q1', index: 'Q1', name: 'LC Unknown Problem' }],
+            unknownStatus: [],
+          },
+        });
+      }
+      await h.flushMicrotasks();
+      expect(h.toast.success).toHaveBeenCalledWith('Marked problem Q1 as solved.');
+      h.unmount();
+    });
+
+    it('renders ErrorBanner cleanly without broken empty content on initial failure', async () => {
+      const h = mountUpsolvePage({
+        getContestsImpl: jest.fn().mockRejectedValue({ message: 'Upsolve API unavailable' }),
+        getStatsImpl: jest.fn().mockRejectedValue({ message: 'Upsolve API unavailable' }),
+        getUpsolveListImpl: jest.fn(),
+        getRecommendationsImpl: jest.fn().mockResolvedValue({ data: { recommendations: [], total: 0 } }),
+      });
+      await h.flushMicrotasks();
+
+      expect(h.getStateSnapshot().initialError).toBe('Upsolve API unavailable');
+      expect(h.findAll((n) => n.title === 'No tracked contests yet')).toHaveLength(0);
+      h.unmount();
+    });
+
+    it('recovers gracefully when recommendation pagination lands past the final page', async () => {
+      const recMock = jest.fn()
+        .mockResolvedValueOnce({
+          data: {
+            recommendations: [{ contestId: 'c1', externalContestId: '2050', platform: 'codeforces', problemId: 'B', index: 'B', name: 'Page1 Prob', status: 'unsolved' }],
+            total: 12,
+            page: 1,
+            limit: 10,
+            totalPages: 2,
+            hasNextPage: true,
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            recommendations: [],
+            total: 8,
+            page: 2,
+            limit: 10,
+            totalPages: 1,
+            hasNextPage: false,
+          },
+        })
+        .mockResolvedValueOnce({
+          data: {
+            recommendations: [{ contestId: 'c1', externalContestId: '2050', platform: 'codeforces', problemId: 'A', index: 'A', name: 'Back On Page1', status: 'unsolved' }],
+            total: 8,
+            page: 1,
+            limit: 10,
+            totalPages: 1,
+            hasNextPage: false,
+          },
+        });
+
+      const h = mountUpsolvePage({
+        getContestsImpl: jest.fn().mockResolvedValue({ data: { contests: [] } }),
+        getStatsImpl: jest.fn().mockResolvedValue({ data: { totalContests: 0, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 0 } }),
+        getUpsolveListImpl: jest.fn(),
+        getRecommendationsImpl: recMock,
+      });
+      await h.flushMicrotasks();
+
+      // Advance to page 2 -> backend returns shrunk totalPages=1 -> displays Page out of range with Go to Page 1
+      h.findAll((n) => n.children === 'Next →' && typeof n.onClick === 'function')[0].onClick();
+      await h.flushMicrotasks();
+      expect(h.findAll((n) => n.title === 'Page out of range')).toHaveLength(1);
+
+      // Find Go to Page 1 button inside the Page out of range EmptyState action prop
+      const outOfRangeCard = h.findAll((n) => n.title === 'Page out of range')[0];
+      outOfRangeCard.action.props.onClick();
+      await h.flushMicrotasks();
+      expect(recMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }));
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Back On Page1');
+      h.unmount();
+    });
+  });
+});

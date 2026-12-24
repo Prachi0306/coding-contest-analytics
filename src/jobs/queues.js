@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const { Queue } = require('bullmq');
 const redisConfig = require('../config/redis');
+const { getBullMQPrefix, buildScopedJobId } = require('../utils/redisNamespace');
 const logger = require('../utils/logger');
 
 
@@ -81,6 +82,7 @@ const initQueues = () => {
   }
 
   const connection = redisConfig.getRedisConnection();
+  const bullPrefix = getBullMQPrefix();
 
   const defaultJobOptions = {
     attempts: 3,
@@ -92,6 +94,7 @@ const initQueues = () => {
   queues = {
     syncContests: new Queue(QUEUE_NAMES.SYNC_CONTESTS, {
       connection,
+      prefix: bullPrefix,
       defaultJobOptions: {
         ...defaultJobOptions,
         attempts: 3,
@@ -101,21 +104,25 @@ const initQueues = () => {
 
     syncCodeforces: new Queue(QUEUE_NAMES.SYNC_CODEFORCES, {
       connection,
+      prefix: bullPrefix,
       defaultJobOptions,
     }),
 
     syncLeetcode: new Queue(QUEUE_NAMES.SYNC_LEETCODE, {
       connection,
+      prefix: bullPrefix,
       defaultJobOptions,
     }),
 
     syncCodechef: new Queue(QUEUE_NAMES.SYNC_CODECHEF, {
       connection,
+      prefix: bullPrefix,
       defaultJobOptions,
     }),
 
     syncAllUsers: new Queue(QUEUE_NAMES.SYNC_ALL_USERS, {
       connection,
+      prefix: bullPrefix,
       defaultJobOptions: {
         attempts: 2,
         backoff: { type: 'exponential', delay: 10000 },
@@ -125,7 +132,7 @@ const initQueues = () => {
     }),
   };
 
-  logger.info('BullMQ queues initialized', { queues: Object.keys(QUEUE_NAMES) });
+  logger.info('BullMQ queues initialized', { queues: Object.keys(QUEUE_NAMES), prefix: bullPrefix });
   return queues;
 };
 
@@ -140,7 +147,14 @@ const assertWorkersActive = () => {
 };
 
 
-const addPlatformSyncJob = async (userId, platform, handle) => {
+const buildPlatformSyncJobId = (userId, platform, syncGeneration = 0) => {
+  const gen = Number.isInteger(syncGeneration) && syncGeneration > 0 ? syncGeneration : 0;
+  const baseId = gen > 0 ? `${userId}-${platform}-g${gen}` : `${userId}-${platform}`;
+  return buildScopedJobId(baseId);
+};
+
+
+const addPlatformSyncJob = async (userId, platform, handle, options = {}) => {
   assertWorkersActive();
 
   const getQueue = (p) => {
@@ -164,7 +178,22 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
     throw err;
   }
 
-  const jobId = `${userId}-${platform}`;
+  const expectedGen =
+    Number.isInteger(options?.syncGeneration) && options.syncGeneration >= 0
+      ? options.syncGeneration
+      : 0;
+  const normalizedHandle = String(handle || '').trim().toLowerCase();
+  const jobId = buildPlatformSyncJobId(userId, platform, expectedGen);
+
+  const isStaleQueuedPayload = (jobData) => {
+    if (!jobData || typeof jobData !== 'object') return false;
+    const jobHandle =
+      typeof jobData.handle === 'string' ? jobData.handle.trim().toLowerCase() : '';
+    const hasGen = Number.isInteger(jobData.syncGeneration) && jobData.syncGeneration >= 0;
+    const genMismatch = hasGen && jobData.syncGeneration !== expectedGen;
+    const handleMismatch = Boolean(jobHandle && normalizedHandle && jobHandle !== normalizedHandle);
+    return genMismatch || handleMismatch;
+  };
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const existingJob = await queue.getJob(jobId);
@@ -173,6 +202,23 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
       const existingState = await existingJob.getState();
 
       if (IN_PROGRESS_JOB_STATES.has(existingState)) {
+        // Never treat a waiting/delayed job for an old handle/generation as running for the new handle
+        if (
+          existingState !== 'active' &&
+          isStaleQueuedPayload(existingJob.data) &&
+          typeof existingJob.remove === 'function'
+        ) {
+          try {
+            await existingJob.remove();
+            logger.info(`[Job] Removed stale ${existingState} ${platform} sync job before re-queuing (Job ID: ${existingJob.id || jobId})`);
+            continue;
+          } catch (removeErr) {
+            if (isRedisUnavailableError(removeErr)) {
+              throw removeErr;
+            }
+          }
+        }
+
         const resolvedId = existingJob.id || jobId;
         logger.info(`[Job] ${platform} sync for ${handle} already ${existingState} (Job ID: ${resolvedId})`);
         return {
@@ -187,12 +233,16 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
 
       if (TERMINAL_JOB_STATES.has(existingState) && typeof existingJob.retry === 'function') {
         try {
-          if (existingJob.data?.handle !== handle && typeof existingJob.updateData === 'function') {
+          const needsDataUpdate =
+            existingJob.data?.handle !== handle ||
+            existingJob.data?.syncGeneration !== expectedGen;
+          if (needsDataUpdate && typeof existingJob.updateData === 'function') {
             await existingJob.updateData({
               ...(existingJob.data || {}),
               userId,
               handle,
               platform,
+              syncGeneration: expectedGen,
               triggeredAt: new Date().toISOString(),
             });
           }
@@ -245,6 +295,7 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
         userId,
         handle,
         platform,
+        syncGeneration: expectedGen,
         triggeredAt: new Date().toISOString(),
         enqueueToken,
       },
@@ -321,7 +372,7 @@ const addPlatformSyncJob = async (userId, platform, handle) => {
 };
 
 
-const getJobStatus = async (userId, platform) => {
+const getJobStatus = async (userId, platform, syncGeneration = 0) => {
   const queueMap = {
     codeforces: queues.syncCodeforces,
     leetcode: queues.syncLeetcode,
@@ -331,7 +382,7 @@ const getJobStatus = async (userId, platform) => {
   const queue = queueMap[platform];
   if (!queue) return null;
 
-  const jobId = `${userId}-${platform}`;
+  const jobId = buildPlatformSyncJobId(userId, platform, syncGeneration);
   const job = await queue.getJob(jobId);
 
   if (!job) return null;
@@ -383,12 +434,15 @@ const scheduleRecurringJobs = async () => {
     initQueues();
   }
 
+  const contestRecurringJobId = buildScopedJobId('recurring-contest-sync');
+  const allUsersRecurringJobId = buildScopedJobId('recurring-all-users-sync');
+
   await queues.syncContests.add(
     'scheduled-contest-sync',
     { platform: 'all', scheduled: true },
     {
       repeat: { pattern: '0 */6 * * *' },
-      jobId: 'recurring-contest-sync',
+      jobId: contestRecurringJobId,
     }
   );
 
@@ -397,13 +451,14 @@ const scheduleRecurringJobs = async () => {
     { scheduled: true },
     {
       repeat: { pattern: '0 */12 * * *' },
-      jobId: 'recurring-all-users-sync',
+      jobId: allUsersRecurringJobId,
     }
   );
 
   logger.info('Recurring jobs scheduled', {
     contestSync: 'Every 6 hours',
     allUsersSync: 'Every 12 hours',
+    prefix: getBullMQPrefix(),
   });
 };
 
@@ -427,6 +482,7 @@ module.exports = {
   IN_PROGRESS_JOB_STATES,
   TERMINAL_JOB_STATES,
   isRedisUnavailableError,
+  buildPlatformSyncJobId,
   setWorkersActive,
   areWorkersActive,
   initQueues,

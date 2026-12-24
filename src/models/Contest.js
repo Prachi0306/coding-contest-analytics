@@ -160,22 +160,74 @@ contestSchema.statics.upsertContest = function (contestData) {
 
 
 contestSchema.statics.bulkUpsertContests = function (contests) {
-  if (!contests || contests.length === 0) return Promise.resolve({ modifiedCount: 0, upsertedCount: 0 });
+  if (!Array.isArray(contests) || contests.length === 0) {
+    return Promise.resolve({ modifiedCount: 0, upsertedCount: 0 });
+  }
 
-  const operations = contests.map((contest) => ({
-    updateOne: {
-      filter: { platform: contest.platform.toLowerCase(), contestId: String(contest.contestId) },
-      update: {
-        $set: {
-          ...contest,
-          contestId: String(contest.contestId),
-          platform: contest.platform.toLowerCase(),
-          durationFormatted: contest.duration ? Contest.formatDuration(contest.duration) : '',
+  const dedupedOps = new Map();
+
+  for (const contest of contests) {
+    if (!contest || typeof contest !== 'object') continue;
+
+    const platform = typeof contest.platform === 'string'
+      ? contest.platform.toLowerCase().trim()
+      : '';
+    const contestId =
+      contest.contestId !== undefined && contest.contestId !== null
+        ? String(contest.contestId).trim()
+        : '';
+    const name = typeof contest.name === 'string' ? contest.name.trim() : '';
+
+    const parsedStart =
+      contest.startTime instanceof Date
+        ? new Date(contest.startTime.getTime())
+        : (contest.startTime !== undefined && contest.startTime !== null && typeof contest.startTime !== 'boolean'
+          ? new Date(contest.startTime)
+          : new Date(NaN));
+    const parsedDuration =
+      typeof contest.duration === 'number'
+        ? contest.duration
+        : (typeof contest.duration === 'string' && contest.duration.trim() ? Number(contest.duration.trim()) : NaN);
+
+    if (
+      !PLATFORMS.includes(platform) ||
+      !contestId ||
+      !name ||
+      Number.isNaN(parsedStart.getTime()) ||
+      !Number.isFinite(parsedDuration) ||
+      parsedDuration < 0
+    ) {
+      continue;
+    }
+
+    const phase = CONTEST_PHASES.includes(contest.phase) ? contest.phase : 'FINISHED';
+    const type = typeof contest.type === 'string' && contest.type.trim() ? contest.type.trim() : 'OTHER';
+    const duration = Math.round(parsedDuration);
+
+    dedupedOps.set(`${platform}:${contestId}`, {
+      updateOne: {
+        filter: { platform, contestId },
+        update: {
+          $set: {
+            platform,
+            contestId,
+            name,
+            type,
+            phase,
+            startTime: parsedStart,
+            duration,
+            durationFormatted: Contest.formatDuration(duration),
+          },
         },
+        upsert: true,
       },
-      upsert: true,
-    },
-  }));
+    });
+  }
+
+  const operations = [...dedupedOps.values()];
+  if (operations.length === 0) {
+    return Promise.resolve({ modifiedCount: 0, upsertedCount: 0 });
+  }
 
   return this.bulkWrite(operations, { ordered: false });
 };

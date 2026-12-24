@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
 import { authAPI } from '../api';
+import { Alert, Button, PasswordInput, useToast } from '../components/ui';
 
 export default function RegisterPage() {
   const register = useAuthStore(state => state.register);
   const navigate = useNavigate();
+  const toast = useToast();
   const [form, setForm] = useState({
     email: '',
     username: '',
@@ -14,10 +16,8 @@ export default function RegisterPage() {
   });
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState(false);
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [resending, setResending] = useState(false);
   const [verificationPending, setVerificationPending] = useState(false);
-  const [otp, setOtp] = useState('');
   const [verificationEmail, setVerificationEmail] = useState('');
 
   const handleSubmit = async (e) => {
@@ -58,12 +58,16 @@ export default function RegisterPage() {
 
 
   const handleResend = async () => {
+    if (resending) return;
     setError('');
+    setResending(true);
     try {
       await authAPI.resendVerification({ email: verificationEmail });
-      alert('Verification email resent!');
+      toast.success('Verification email resent!');
     } catch (err) {
       setError(err.message || 'Failed to resend email');
+    } finally {
+      setResending(false);
     }
   };
 
@@ -75,7 +79,7 @@ export default function RegisterPage() {
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '28px' }}>
               <span style={{ fontSize: '1.5rem', filter: 'drop-shadow(0 0 8px rgba(124,92,252,0.5))' }}>⚡</span>
               <span style={{
-                fontFamily: "'Outfit', sans-serif",
+                fontFamily: "var(--font-display)",
                 fontSize: '1.2rem',
                 fontWeight: 700,
                 background: 'linear-gradient(135deg, #eef2ff, #a78bfa)',
@@ -88,7 +92,7 @@ export default function RegisterPage() {
             <p className="login-subtitle">Start tracking your competitive programming stats</p>
           </div>
 
-          {error && <div className="alert alert--error">{error}</div>}
+          <Alert variant="error" onDismiss={error ? () => setError('') : null}>{error}</Alert>
           {verificationPending ? (
             <div style={{ textAlign: 'center' }}>
               <div style={{ fontSize: '3rem', marginBottom: '16px' }}>✉️</div>
@@ -97,13 +101,22 @@ export default function RegisterPage() {
                 We sent a verification link to <strong>{verificationEmail}</strong>. Please click the link to verify your account.
               </p>
               <p style={{ fontSize: '0.875rem' }}>
-                Didn't receive the email? <button type="button" onClick={handleResend} style={{ background: 'none', border: 'none', color: 'var(--accent-primary)', cursor: 'pointer', fontWeight: 600 }}>Resend Link</button>
+                Didn't receive the email?{' '}
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleResend}
+                  loading={resending}
+                  style={{ color: 'var(--accent-primary-hover)', padding: '2px 8px' }}
+                >
+                  {resending ? 'Sending...' : 'Resend Link'}
+                </Button>
               </p>
             </div>
           ) : (
           <form onSubmit={handleSubmit} autoComplete="off">
             <div className="form-group">
-              <label className="form-label">Email Address</label>
+              <label htmlFor="register-email" className="form-label">Email Address</label>
               <input
                 id="register-email"
                 type="email"
@@ -117,7 +130,7 @@ export default function RegisterPage() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Username</label>
+              <label htmlFor="register-username" className="form-label">Username</label>
               <input
                 id="register-username"
                 type="text"
@@ -135,78 +148,50 @@ export default function RegisterPage() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Password</label>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <input
-                  id="register-password"
-                  type={showPassword ? 'text' : 'password'}
-                  className="form-input"
-                  placeholder="Min 8 characters"
-                  value={form.password}
-                  onChange={(e) => setForm({ ...form, password: e.target.value })}
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  autoComplete="new-password"
-                  style={{ paddingRight: '42px' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="password-toggle-btn"
-                  tabIndex={-1}
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showPassword ? (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
-                  ) : (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                  )}
-                </button>
-              </div>
+              <label htmlFor="register-password" className="form-label">Password</label>
+              <PasswordInput
+                id="register-password"
+                placeholder="Min 8 characters"
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+                required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+              />
+              <small style={{ display: 'block', marginTop: '6px', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                Use 8–128 characters with uppercase, lowercase, and a number.
+              </small>
             </div>
 
             <div className="form-group">
-              <label className="form-label">Confirm Password</label>
-              <div style={{ position: 'relative', width: '100%' }}>
-                <input
-                  id="register-confirm-password"
-                  type={showConfirmPassword ? 'text' : 'password'}
-                  className="form-input"
-                  placeholder="••••••••"
-                  value={form.confirmPassword}
-                  onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
-                  required
-                  minLength={8}
-                  maxLength={128}
-                  autoComplete="new-password"
-                  style={{ paddingRight: '42px' }}
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                  className="password-toggle-btn"
-                  tabIndex={-1}
-                  aria-label={showConfirmPassword ? 'Hide password' : 'Show password'}
-                >
-                  {showConfirmPassword ? (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>
-                  ) : (
-                    <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>
-                  )}
-                </button>
-              </div>
+              <label htmlFor="register-confirm-password" className="form-label">Confirm Password</label>
+              <PasswordInput
+                id="register-confirm-password"
+                placeholder="••••••••"
+                value={form.confirmPassword}
+                onChange={(e) => setForm({ ...form, confirmPassword: e.target.value })}
+                required
+                minLength={8}
+                maxLength={128}
+                autoComplete="new-password"
+              />
+              <small style={{ display: 'block', marginTop: '6px', color: 'var(--text-muted)', fontSize: '0.78rem' }}>
+                Use 8–128 characters with uppercase, lowercase, and a number.
+              </small>
             </div>
 
-            <button
+            <Button
               id="register-submit"
               type="submit"
-              className="btn btn--primary btn--lg"
-              style={{ width: '100%', marginTop: '12px' }}
-              disabled={loading}
+              variant="primary"
+              size="lg"
+              fullWidth
+              loading={loading}
+              style={{ marginTop: '12px' }}
             >
-              {loading ? '⏳ Creating...' : '🚀 Create Account'}
-            </button>
+              {loading ? 'Creating...' : '🚀 Create Account'}
+            </Button>
           </form>
           )}
 

@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { platformsAPI, authAPI, resolveAssetUrl } from '../api';
 import useAuthStore from '../store/authStore';
+import { Alert, Button, Card, ConfirmModal, PageLoader } from '../components/ui';
 
 const PLATFORMS = [
   { key: 'codeforces', label: 'Codeforces', icon: '🟣', color: '#a78bfa', gradient: 'linear-gradient(135deg, #6c5ce7, #a78bfa)', placeholder: 'e.g. tourist', profileUrl: (h) => `https://codeforces.com/profile/${h}` },
@@ -17,12 +18,12 @@ export default function SettingsPage() {
   const navigate = useNavigate();
 
   const fileInputRef = useRef(null);
+  const [logoutModalOpen, setLogoutModalOpen] = useState(false);
 
-  const handleLogout = () => {
-    if (window.confirm('Are you sure you want to logout?')) {
-      logout();
-      navigate('/login');
-    }
+  const handleConfirmLogout = () => {
+    setLogoutModalOpen(false);
+    logout();
+    navigate('/login');
   };
 
   const [form, setForm] = useState({ codeforces: '', leetcode: '', codechef: '' });
@@ -202,8 +203,8 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="page" style={{ display: 'flex', justifyContent: 'center', alignItems: 'center' }}>
-        <div className="spinner"></div>
+      <div className="page">
+        <PageLoader label="Loading settings..." />
       </div>
     );
   }
@@ -214,7 +215,7 @@ export default function SettingsPage() {
 
         <div style={{ marginBottom: '32px' }}>
           <h1 style={{
-            fontFamily: "'Outfit', sans-serif",
+            fontFamily: "var(--font-display)",
             fontSize: '1.75rem',
             fontWeight: 700,
             background: 'linear-gradient(135deg, #eef2ff, #c4b5fd)',
@@ -231,11 +232,11 @@ export default function SettingsPage() {
         </div>
 
         {/* Profile Card with Avatar & Username */}
-        <div className="card" style={{ padding: '24px 28px', marginBottom: '24px' }}>
-          {avatarMsg.error && <div className="alert alert--error" style={{ marginBottom: '16px' }}>{avatarMsg.error}</div>}
-          {avatarMsg.success && <div className="alert alert--success" style={{ marginBottom: '16px' }}>{avatarMsg.success}</div>}
-          {usernameMsg.error && <div className="alert alert--error" style={{ marginBottom: '16px' }}>{usernameMsg.error}</div>}
-          {usernameMsg.success && <div className="alert alert--success" style={{ marginBottom: '16px' }}>{usernameMsg.success}</div>}
+        <Card style={{ padding: '24px 28px', marginBottom: '24px' }}>
+          <Alert variant="error" onDismiss={avatarMsg.error ? () => setAvatarMsg((p) => ({ ...p, error: '' })) : null}>{avatarMsg.error}</Alert>
+          <Alert variant="success">{avatarMsg.success}</Alert>
+          <Alert variant="error" onDismiss={usernameMsg.error ? () => setUsernameMsg((p) => ({ ...p, error: '' })) : null}>{usernameMsg.error}</Alert>
+          <Alert variant="success">{usernameMsg.success}</Alert>
 
           <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
             {/* Avatar with Click-to-Upload */}
@@ -285,11 +286,11 @@ export default function SettingsPage() {
                 )}
               </div>
 
-              <button
-                type="button"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingAvatar}
-                className="btn btn--secondary btn--sm"
                 style={{
                   position: 'absolute',
                   bottom: '-6px',
@@ -304,13 +305,15 @@ export default function SettingsPage() {
                   justifyContent: 'center',
                 }}
                 title="Change Avatar"
+                aria-label="Change profile picture"
               >
                 📷
-              </button>
+              </Button>
 
               <input
                 ref={fileInputRef}
                 type="file"
+                aria-label="Upload profile picture"
                 accept="image/png,image/jpeg,image/jpg,image/webp"
                 style={{ display: 'none' }}
                 onChange={handleAvatarFileChange}
@@ -322,37 +325,36 @@ export default function SettingsPage() {
               {!editingUsername ? (
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                   <div style={{
-                    fontFamily: "'Outfit', sans-serif",
+                    fontFamily: "var(--font-display)",
                     fontSize: '1.2rem',
                     fontWeight: 700,
                     color: 'var(--text-primary)',
                   }}>
                     {user?.username || 'User'}
                   </div>
-                  <button
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onClick={() => {
                       setUsernameInput(user?.username || '');
                       setEditingUsername(true);
                       setUsernameMsg({ error: '', success: '' });
                     }}
-                    className="btn btn--sm"
                     style={{
                       padding: '2px 8px',
                       fontSize: '0.75rem',
-                      background: 'transparent',
-                      border: '1px solid var(--border-color)',
-                      color: 'var(--text-secondary)',
                       borderRadius: '4px',
                     }}
                     title="Edit username"
                   >
                     ✏️ Edit
-                  </button>
+                  </Button>
                 </div>
               ) : (
                 <form onSubmit={handleSaveUsername} style={{ display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '4px' }}>
                   <input
                     type="text"
+                    aria-label="New username"
                     className="form-input"
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
@@ -361,17 +363,19 @@ export default function SettingsPage() {
                     maxLength={30}
                     autoFocus
                   />
-                  <button
+                  <Button
                     type="submit"
-                    className="btn btn--primary btn--sm"
-                    disabled={savingUsername || !usernameInput.trim()}
+                    variant="primary"
+                    size="sm"
+                    loading={savingUsername}
+                    disabled={!usernameInput.trim()}
                     style={{ padding: '4px 10px', fontSize: '0.75rem' }}
                   >
                     {savingUsername ? 'Saving...' : 'Save'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn btn--outline btn--sm"
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
                     onClick={() => {
                       setEditingUsername(false);
                       setUsernameInput(user?.username || '');
@@ -379,7 +383,7 @@ export default function SettingsPage() {
                     style={{ padding: '4px 8px', fontSize: '0.75rem' }}
                   >
                     Cancel
-                  </button>
+                  </Button>
                 </form>
               )}
               <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px' }}>
@@ -402,18 +406,18 @@ export default function SettingsPage() {
               }}>
                 {connectedCount}/3 Connected
               </div>
-              <button
-                onClick={handleLogout}
-                className="btn btn--outline btn--sm"
-                style={{ color: 'var(--accent-red)', borderColor: 'rgba(248, 113, 113, 0.3)' }}
+              <Button
+                variant="danger"
+                size="sm"
+                onClick={() => setLogoutModalOpen(true)}
               >
                 Logout
-              </button>
+              </Button>
             </div>
           </div>
-        </div>
+        </Card>
 
-        <div className="card" style={{ padding: '28px 28px 24px' }}>
+        <Card style={{ padding: '28px 28px 24px' }}>
           <div style={{
             display: 'flex',
             alignItems: 'center',
@@ -422,7 +426,7 @@ export default function SettingsPage() {
           }}>
             <div>
               <h2 style={{
-                fontFamily: "'Outfit', sans-serif",
+                fontFamily: "var(--font-display)",
                 fontSize: '1.15rem',
                 fontWeight: 600,
                 color: 'var(--text-primary)',
@@ -440,18 +444,19 @@ export default function SettingsPage() {
               </p>
             </div>
             {!editMode && (
-              <button
-                className="btn btn--secondary btn--sm"
+              <Button
+                variant="secondary"
+                size="sm"
                 onClick={() => setEditMode(true)}
                 style={{ flexShrink: 0 }}
               >
                 ✏️ {hasAnyHandle ? 'Edit Handles' : 'Add Handles'}
-              </button>
+              </Button>
             )}
           </div>
 
-          {error && <div className="alert alert--error">{error}</div>}
-          {success && <div className="alert alert--success">{success}</div>}
+          <Alert variant="error" onDismiss={error ? () => setError('') : null}>{error}</Alert>
+          <Alert variant="success">{success}</Alert>
 
           {!editMode ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
@@ -557,13 +562,14 @@ export default function SettingsPage() {
               <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
                 {PLATFORMS.map((p) => (
                   <div key={p.key} className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <label htmlFor={`settings-handle-${p.key}`} className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
                       <span>{p.icon}</span>
                       <span style={{ color: p.color, fontWeight: 600 }}>{p.label}</span>
                       <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>Handle</span>
                     </label>
                     <div style={{ position: 'relative' }}>
                       <input
+                        id={`settings-handle-${p.key}`}
                         type="text"
                         className="form-input"
                         placeholder={p.placeholder}
@@ -608,23 +614,23 @@ export default function SettingsPage() {
               </div>
 
               <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
-                <button
-                  type="button"
-                  className="btn btn--outline"
+                <Button
+                  variant="outline"
                   style={{ flex: 1 }}
                   onClick={handleCancel}
                   disabled={saving}
                 >
                   Cancel
-                </button>
-                <button
+                </Button>
+                <Button
                   type="submit"
-                  className="btn btn--primary"
+                  variant="primary"
                   style={{ flex: 2 }}
-                  disabled={saving || !hasChanges}
+                  loading={saving}
+                  disabled={!hasChanges}
                 >
-                  {saving ? '⏳ Saving...' : '💾 Save Changes'}
-                </button>
+                  {saving ? 'Saving...' : '💾 Save Changes'}
+                </Button>
               </div>
 
               {!hasChanges && (
@@ -640,11 +646,11 @@ export default function SettingsPage() {
               )}
             </form>
           )}
-        </div>
+        </Card>
 
-        <div className="card" style={{ padding: '20px 24px', marginTop: '24px' }}>
+        <Card style={{ padding: '20px 24px', marginTop: '24px' }}>
           <h3 style={{
-            fontFamily: "'Outfit', sans-serif",
+            fontFamily: "var(--font-display)",
             fontSize: '0.9rem',
             fontWeight: 600,
             color: 'var(--text-secondary)',
@@ -673,7 +679,18 @@ export default function SettingsPage() {
               </div>
             ))}
           </div>
-        </div>
+        </Card>
+
+        <ConfirmModal
+          open={logoutModalOpen}
+          title="Log out of your account?"
+          description="You will need to sign in again to access your dashboard, schedule, and upsolve tracker."
+          confirmLabel="Logout"
+          cancelLabel="Cancel"
+          destructive
+          onConfirm={handleConfirmLogout}
+          onCancel={() => setLogoutModalOpen(false)}
+        />
 
       </div>
     </div>

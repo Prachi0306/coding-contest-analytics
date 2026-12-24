@@ -1,5 +1,6 @@
 import { Link } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
+import { Button } from '../components/ui';
 
 export default function HomePage() {
   const user = useAuthStore(state => state.user);
@@ -17,17 +18,17 @@ export default function HomePage() {
 
           <div className="hero-actions">
             {user ? (
-              <Link to="/dashboard" className="btn btn--primary btn--lg">
+              <Button as={Link} to="/dashboard" variant="primary" size="lg">
                 Open Dashboard →
-              </Link>
+              </Button>
             ) : (
               <>
-                <Link to="/register" className="btn btn--primary btn--lg">
+                <Button as={Link} to="/register" variant="primary" size="lg">
                   🚀 Get Started — Free
-                </Link>
-                <Link to="/contests" className="btn btn--secondary btn--lg">
+                </Button>
+                <Button as={Link} to="/contests" variant="secondary" size="lg">
                   Browse Contests
-                </Link>
+                </Button>
               </>
             )}
           </div>

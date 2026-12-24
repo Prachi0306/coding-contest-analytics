@@ -1,6 +1,7 @@
 const axios = require('axios');
 const config = require('../config');
 const redisConfig = require('../config/redis');
+const { prefixRedisKey } = require('../utils/redisNamespace');
 const Contest = require('../models/Contest');
 const AppError = require('../utils/AppError');
 const logger = require('../utils/logger');
@@ -100,7 +101,7 @@ class CodeforcesService {
       const waitPromise = redis.eval(
         REDIS_PACING_LUA,
         1,
-        REDIS_RATE_LIMIT_KEY,
+        prefixRedisKey(REDIS_RATE_LIMIT_KEY),
         String(now),
         String(this.minRequestInterval),
         String(ttl)
@@ -322,7 +323,7 @@ class CodeforcesService {
         const redis = redisConfig.getRedisConnection();
         if (redis && redis.status === 'ready') {
           const cachedRaw = await Promise.race([
-            redis.get(REDIS_CONTEST_LIST_KEY),
+            redis.get(prefixRedisKey(REDIS_CONTEST_LIST_KEY)),
             new Promise((_, reject) => setTimeout(() => reject(new Error('Redis timeout')), 300)),
           ]);
           if (cachedRaw) {
@@ -343,8 +344,15 @@ class CodeforcesService {
       throw AppError.serviceUnavailable('Malformed contest list from Codeforces API');
     }
 
+    const allowedPhases = new Set([
+      'FINISHED',
+      'BEFORE',
+      'CODING',
+      'PENDING_SYSTEM_TEST',
+      'SYSTEM_TEST',
+    ]);
     const normalized = result
-      .filter((contest) => contest && ['FINISHED', 'BEFORE', 'CODING'].includes(contest.phase))
+      .filter((contest) => contest && allowedPhases.has(contest.phase))
       .map((contest) => this._normalizeContest(contest));
 
     if (cacheable && normalized.length > 0) {
@@ -352,7 +360,7 @@ class CodeforcesService {
       try {
         const redis = redisConfig.getRedisConnection();
         if (redis && redis.status === 'ready') {
-          redis.setex(REDIS_CONTEST_LIST_KEY, Math.floor(CONTEST_LIST_TTL_MS / 1000), JSON.stringify(normalized)).catch(() => { });
+          redis.setex(prefixRedisKey(REDIS_CONTEST_LIST_KEY), Math.floor(CONTEST_LIST_TTL_MS / 1000), JSON.stringify(normalized)).catch(() => { });
         }
       } catch {
         // Ignore cache write errors
@@ -498,17 +506,20 @@ class CodeforcesService {
 
 
   _normalizeContest(contest) {
+    const startSec = Number(contest.startTimeSeconds);
+    const hasValidStart = Number.isFinite(startSec) && startSec > 0;
+    const durationSec = Number(contest.durationSeconds);
+    const validDuration = Number.isFinite(durationSec) && durationSec > 0 ? durationSec : null;
+
     return {
       platform: 'codeforces',
       contestId: contest.id,
       name: contest.name,
       type: contest.type,
       phase: contest.phase,
-      startTime: contest.startTimeSeconds
-        ? new Date(contest.startTimeSeconds * 1000).toISOString()
-        : null,
-      duration: contest.durationSeconds,
-      durationFormatted: this._formatDuration(contest.durationSeconds),
+      startTime: hasValidStart ? new Date(startSec * 1000).toISOString() : null,
+      duration: validDuration,
+      durationFormatted: validDuration !== null ? this._formatDuration(validDuration) : 'N/A',
     };
   }
 

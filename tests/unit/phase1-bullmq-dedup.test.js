@@ -386,4 +386,43 @@ describe('BullMQ duplicate jobId resolution and syncMyRatings distinction (faith
       platformStatus: { codeforces: { status: 'synced' } },
     });
   });
+
+  it('stale waiting/delayed old-handle job is replaced cleanly and generation bump allows immediate enqueue despite active old job', async () => {
+    const cfQueue = mockQueueStores.get('sync-codeforces');
+    // Stale waiting job for old_cf on same generation
+    seedJob('sync-codeforces', 'user1-codeforces', 'delayed', {
+      userId: 'user1',
+      handle: 'old_cf',
+      platform: 'codeforces',
+      syncGeneration: 0,
+    });
+
+    const replaced = await queuesModule.addPlatformSyncJob('user1', 'codeforces', 'new_cf', {
+      syncGeneration: 0,
+    });
+    expect(replaced.newlyQueued).toBe(true);
+    expect(cfQueue._jobs.get('user1-codeforces').data.handle).toBe('new_cf');
+    expect(cfQueue._jobs.get('user1-codeforces')._state).toBe('waiting');
+
+    // Simulate active job from old handle at gen 0 while user switched handle -> gen 1
+    cfQueue._jobs.get('user1-codeforces')._state = 'active';
+    jest.spyOn(userRepository, 'findById').mockResolvedValue({
+      _id: 'user1',
+      platformHandles: { codeforces: 'brand_new_cf', leetcode: '', codechef: '' },
+      handles: {},
+      platformSyncStatus: {
+        codeforces: { status: 'idle', syncGeneration: 1 },
+      },
+    });
+    jest.spyOn(cacheMiddleware, 'clearUserCache').mockResolvedValue();
+
+    const { res, payload } = await invokeSyncMyRatings({ user: { id: 'user1' } });
+    expect(res.status).toHaveBeenCalledWith(202);
+    expect(payload.data.newlyQueuedPlatforms).toEqual(['codeforces']);
+    expect(cfQueue._jobs.get('user1-codeforces-g1')).toBeTruthy();
+    expect(cfQueue._jobs.get('user1-codeforces-g1').data).toMatchObject({
+      handle: 'brand_new_cf',
+      syncGeneration: 1,
+    });
+  });
 });

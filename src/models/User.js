@@ -142,6 +142,67 @@ const userSchema = new mongoose.Schema(
       type: Date,
       select: false,
     },
+    passwordChangedAt: {
+      type: Date,
+      default: null,
+    },
+    tokenVersion: {
+      type: Number,
+      default: 0,
+    },
+    resetPasswordToken: {
+      type: String,
+      select: false,
+    },
+    resetPasswordExpiresAt: {
+      type: Date,
+      select: false,
+    },
+    resetPasswordAttempts: {
+      type: Number,
+      default: 0,
+      select: false,
+    },
+    lastPasswordResetRequest: {
+      type: Date,
+      select: false,
+    },
+
+    platformSyncStatus: {
+      codeforces: {
+        status: {
+          type: String,
+          enum: ['idle', 'queued', 'syncing', 'success', 'failed'],
+          default: 'idle',
+        },
+        syncGeneration: { type: Number, default: 0 },
+        lastAttemptAt: { type: Date, default: null },
+        lastSuccessAt: { type: Date, default: null },
+        lastError: { type: String, default: '' },
+      },
+      leetcode: {
+        status: {
+          type: String,
+          enum: ['idle', 'queued', 'syncing', 'success', 'failed'],
+          default: 'idle',
+        },
+        syncGeneration: { type: Number, default: 0 },
+        lastAttemptAt: { type: Date, default: null },
+        lastSuccessAt: { type: Date, default: null },
+        lastError: { type: String, default: '' },
+      },
+      codechef: {
+        status: {
+          type: String,
+          enum: ['idle', 'queued', 'syncing', 'success', 'failed'],
+          default: 'idle',
+        },
+        syncGeneration: { type: Number, default: 0 },
+        lastAttemptAt: { type: Date, default: null },
+        lastSuccessAt: { type: Date, default: null },
+        lastError: { type: String, default: '' },
+      },
+    },
   },
   {
     timestamps: true,
@@ -153,6 +214,12 @@ const userSchema = new mongoose.Schema(
         delete ret.verificationTokenExpiresAt;
         delete ret.verificationAttempts;
         delete ret.lastVerificationResend;
+        delete ret.resetPasswordToken;
+        delete ret.resetPasswordExpiresAt;
+        delete ret.resetPasswordAttempts;
+        delete ret.lastPasswordResetRequest;
+        delete ret.passwordChangedAt;
+        delete ret.tokenVersion;
         delete ret.__v;
         delete ret._id; // optional: remove _id since id is present, but I'll keep it just in case
         return ret;
@@ -166,6 +233,12 @@ const userSchema = new mongoose.Schema(
         delete ret.verificationTokenExpiresAt;
         delete ret.verificationAttempts;
         delete ret.lastVerificationResend;
+        delete ret.resetPasswordToken;
+        delete ret.resetPasswordExpiresAt;
+        delete ret.resetPasswordAttempts;
+        delete ret.lastPasswordResetRequest;
+        delete ret.passwordChangedAt;
+        delete ret.tokenVersion;
         delete ret.__v;
         return ret;
       },
@@ -195,6 +268,10 @@ userSchema.pre('save', async function (next) {
   try {
     const salt = await bcrypt.genSalt(SALT_ROUNDS);
     this.password = await bcrypt.hash(this.password, salt);
+    if (!this.isNew) {
+      this.passwordChangedAt = new Date();
+      this.tokenVersion = (this.tokenVersion || 0) + 1;
+    }
     return next();
   } catch (error) {
     return next(error);

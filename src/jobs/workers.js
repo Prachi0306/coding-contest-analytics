@@ -1,9 +1,11 @@
-const { Worker } = require('bullmq');
+const { Worker, UnrecoverableError } = require('bullmq');
 const redisConfig = require('../config/redis');
+const { getBullMQPrefix } = require('../utils/redisNamespace');
 const { QUEUE_NAMES } = require('./queues');
 const dataSyncService = require('../services/dataSync.service');
 const platformAggregator = require('../services/platformAggregator.service');
 const upsolvingService = require('../services/upsolving.service');
+const cacheMiddleware = require('../middleware/cache.middleware');
 const distributedLock = require('../utils/distributedLock');
 const logger = require('../utils/logger');
 
@@ -32,6 +34,137 @@ const persistUpsolveData = async (userId, data) => {
 };
 
 
+const _willJobRetry = (job, err) => {
+  const maxAttempts = Number(job?.opts?.attempts) || 1;
+  const attemptsMade = Number(job?.attemptsMade) || 0;
+  const isUnrecoverable =
+    err instanceof UnrecoverableError || err?.name === 'UnrecoverableError';
+  return (
+    attemptsMade + 1 < maxAttempts &&
+    !job?.discarded &&
+    !isUnrecoverable
+  );
+};
+
+const _processPlatformSyncJob = async (job, platform, { persistUpsolve = false } = {}) => {
+  const { userId, handle, syncGeneration } = job.data;
+  const expectedGeneration =
+    Number.isInteger(syncGeneration) && syncGeneration >= 0 ? syncGeneration : undefined;
+  const label = platform.charAt(0).toUpperCase() + platform.slice(1);
+  const startedAt = new Date();
+  logger.info(`[Worker] Processing ${label} sync: ${job.id}`, { userId, handle });
+
+  if (typeof dataSyncService.isSyncGenerationCurrent === 'function') {
+    const isCurrentBeforeStart = await dataSyncService.isSyncGenerationCurrent(
+      userId,
+      platform,
+      expectedGeneration,
+      handle
+    );
+    if (!isCurrentBeforeStart) {
+      logger.info(`[Worker] Skipping stale ${label} sync job ${job.id} (handle/generation changed)`, {
+        userId,
+        handle,
+        syncGeneration: expectedGeneration,
+      });
+      return { skipped: true, reason: 'stale-generation' };
+    }
+  }
+
+  if (typeof dataSyncService.recordPlatformSyncState === 'function') {
+    const startStateRes = await dataSyncService.recordPlatformSyncState(userId, platform, 'syncing', {
+      timestamp: startedAt,
+      startedAt,
+      syncGeneration: expectedGeneration,
+    });
+    if (startStateRes?.stale) {
+      logger.info(`[Worker] Aborting stale ${label} sync job ${job.id} before API fetch`, {
+        userId,
+        handle,
+        syncGeneration: expectedGeneration,
+      });
+      return { skipped: true, reason: 'stale-sync' };
+    }
+  }
+
+  try {
+    const data = await platformAggregator.fetchSingleProfile(platform, handle);
+    if (!data || data.status === 'failed') {
+      throw new Error(data?.error || `Failed to sync ${platform}`);
+    }
+
+    if (typeof dataSyncService.isSyncGenerationCurrent === 'function') {
+      const isCurrentAfterFetch = await dataSyncService.isSyncGenerationCurrent(
+        userId,
+        platform,
+        expectedGeneration,
+        handle
+      );
+      if (!isCurrentAfterFetch) {
+        logger.info(`[Worker] Discarding stale ${label} sync result for job ${job.id} (handle/generation changed)`, {
+          userId,
+          handle,
+          syncGeneration: expectedGeneration,
+        });
+        return { skipped: true, reason: 'stale-generation' };
+      }
+    }
+
+    const savedCount = await persistPlatformData(userId, data);
+    if (persistUpsolve) {
+      await persistUpsolveData(userId, data);
+    }
+
+    let successStateRes = { updated: true, stale: false };
+    if (typeof dataSyncService.recordPlatformSyncState === 'function') {
+      successStateRes = await dataSyncService.recordPlatformSyncState(userId, platform, 'success', {
+        startedAt,
+        syncGeneration: expectedGeneration,
+      });
+    }
+    if (!successStateRes?.stale && typeof cacheMiddleware.clearUserCache === 'function') {
+      await cacheMiddleware.clearUserCache(userId);
+    }
+    if (!successStateRes?.stale && typeof cacheMiddleware.clearLeaderboardCache === 'function') {
+      await cacheMiddleware.clearLeaderboardCache();
+    }
+
+    logger.info(`[Worker] ${label} sync complete: ${job.id}`, { savedCount });
+    return data;
+  } catch (err) {
+    const willRetry = _willJobRetry(job, err);
+    let errStateRes = { updated: true, stale: false };
+    if (typeof dataSyncService.recordPlatformSyncState === 'function') {
+      if (willRetry) {
+        // Keep platform in active 'syncing' state so Dashboard continues polling until retry settles
+        errStateRes = await dataSyncService.recordPlatformSyncState(userId, platform, 'syncing', {
+          startedAt,
+          syncGeneration: expectedGeneration,
+        });
+      } else {
+        errStateRes = await dataSyncService.recordPlatformSyncState(userId, platform, 'failed', {
+          error: err?.message || `Failed to sync ${platform}`,
+          startedAt,
+          syncGeneration: expectedGeneration,
+        });
+      }
+    }
+    if (!errStateRes?.stale && typeof cacheMiddleware.clearUserCache === 'function') {
+      await cacheMiddleware.clearUserCache(userId);
+    }
+    if (errStateRes?.stale) {
+      logger.info(`[Worker] Ignoring failure from stale ${label} sync job ${job.id}`, {
+        userId,
+        handle,
+        syncGeneration: expectedGeneration,
+      });
+      return { skipped: true, reason: 'stale-generation' };
+    }
+    throw err;
+  }
+};
+
+
 const startWorkers = () => {
   if (workers.length > 0) {
     logger.warn('BullMQ workers already started, skipping duplicate startup');
@@ -39,6 +172,7 @@ const startWorkers = () => {
   }
 
   const cronService = require('../services/cron.service');
+  const bullPrefix = getBullMQPrefix();
 
   const contestWorker = new Worker(
     QUEUE_NAMES.SYNC_CONTESTS,
@@ -50,6 +184,7 @@ const startWorkers = () => {
     },
     {
       connection: createWorkerConnection('worker-contests'),
+      prefix: bullPrefix,
       concurrency: 1,
       limiter: { max: 1, duration: 60000 },
     }
@@ -57,20 +192,10 @@ const startWorkers = () => {
 
   const codeforcesWorker = new Worker(
     QUEUE_NAMES.SYNC_CODEFORCES,
-    async (job) => {
-      const { userId, handle } = job.data;
-      logger.info(`[Worker] Processing Codeforces sync: ${job.id}`, { userId, handle });
-      
-      const data = await platformAggregator.fetchSingleProfile('codeforces', handle);
-      if (data.status === 'failed') throw new Error(data.error);
-
-      const savedCount = await persistPlatformData(userId, data);
-      await persistUpsolveData(userId, data);
-      logger.info(`[Worker] Codeforces sync complete: ${job.id}`, { savedCount });
-      return data;
-    },
+    async (job) => _processPlatformSyncJob(job, 'codeforces', { persistUpsolve: true }),
     {
       connection: createWorkerConnection('worker-codeforces'),
+      prefix: bullPrefix,
       concurrency: 2,
       limiter: { max: 5, duration: 10000 },
     }
@@ -78,38 +203,20 @@ const startWorkers = () => {
 
   const leetcodeWorker = new Worker(
     QUEUE_NAMES.SYNC_LEETCODE,
-    async (job) => {
-      const { userId, handle } = job.data;
-      logger.info(`[Worker] Processing LeetCode sync: ${job.id}`, { userId, handle });
-      
-      const data = await platformAggregator.fetchSingleProfile('leetcode', handle);
-      if (data.status === 'failed') throw new Error(data.error);
-
-      const savedCount = await persistPlatformData(userId, data);
-      logger.info(`[Worker] LeetCode sync complete: ${job.id}`, { savedCount });
-      return data;
-    },
+    async (job) => _processPlatformSyncJob(job, 'leetcode'),
     {
       connection: createWorkerConnection('worker-leetcode'),
+      prefix: bullPrefix,
       concurrency: 2,
     }
   );
 
   const codechefWorker = new Worker(
     QUEUE_NAMES.SYNC_CODECHEF,
-    async (job) => {
-      const { userId, handle } = job.data;
-      logger.info(`[Worker] Processing CodeChef sync: ${job.id}`, { userId, handle });
-      
-      const data = await platformAggregator.fetchSingleProfile('codechef', handle);
-      if (data.status === 'failed') throw new Error(data.error);
-
-      const savedCount = await persistPlatformData(userId, data);
-      logger.info(`[Worker] CodeChef sync complete: ${job.id}`, { savedCount });
-      return data;
-    },
+    async (job) => _processPlatformSyncJob(job, 'codechef'),
     {
       connection: createWorkerConnection('worker-codechef'),
+      prefix: bullPrefix,
       concurrency: 2,
     }
   );
@@ -128,6 +235,9 @@ const startWorkers = () => {
         return { skipped: true, reason: 'Batch sync already in progress' };
       }
       const result = outcome.result;
+      if (result?.synced > 0 && typeof cacheMiddleware.clearLeaderboardCache === 'function') {
+        await cacheMiddleware.clearLeaderboardCache();
+      }
       logger.info(`[Worker] Batch sync complete: ${job.id}`, {
         synced: result.synced,
         failed: result.failed,
@@ -137,6 +247,7 @@ const startWorkers = () => {
     },
     {
       connection: createWorkerConnection('worker-batch-sync'),
+      prefix: bullPrefix,
       concurrency: 1,
     }
   );

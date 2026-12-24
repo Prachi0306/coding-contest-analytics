@@ -7,16 +7,18 @@ const router = express.Router();
 
 router.get('/', (req, res) => {
   const dbStates = ['disconnected', 'connected', 'connecting', 'disconnecting'];
+  const readyState = mongoose.connection?.readyState ?? 0;
+  const isDbConnected = readyState === 1;
 
   const healthData = {
-    status: 'OK',
+    status: isDbConnected ? 'OK' : 'DEGRADED',
     timestamp: new Date().toISOString(),
     uptime: `${Math.floor(process.uptime())}s`,
     environment: process.env.NODE_ENV || 'development',
     database: {
-      state: dbStates[mongoose.connection.readyState] || 'unknown',
-      host: mongoose.connection.host || 'N/A',
-      name: mongoose.connection.name || 'N/A',
+      state: dbStates[readyState] || 'unknown',
+      host: mongoose.connection?.host || 'N/A',
+      name: mongoose.connection?.name || 'N/A',
     },
     memory: {
       rss: `${Math.round(process.memoryUsage().rss / 1024 / 1024)}MB`,
@@ -24,6 +26,14 @@ router.get('/', (req, res) => {
       heapTotal: `${Math.round(process.memoryUsage().heapTotal / 1024 / 1024)}MB`,
     },
   };
+
+  if (!isDbConnected) {
+    return res.status(503).json({
+      success: false,
+      message: 'Server unavailable: database disconnected',
+      data: healthData,
+    });
+  }
 
   return sendSuccess(res, 200, 'Server is healthy', healthData);
 });

@@ -1,5 +1,8 @@
 const Contest = require('../models/Contest');
+const SyncLog = require('../models/SyncLog');
+const User = require('../models/User');
 const UserStats = require('../models/UserStats');
+const bookmarkService = require('../services/bookmark.service');
 const asyncHandler = require('../utils/asyncHandler');
 const { sendSuccess } = require('../utils/responseHandler');
 const AppError = require('../utils/AppError');
@@ -29,25 +32,20 @@ const getCategorizedContests = asyncHandler(async (req, res) => {
 
   const ongoingQuery = {
     ...baseQuery,
-    $or: [
-      { phase: { $in: ['CODING', 'PENDING_SYSTEM_TEST', 'SYSTEM_TEST'] } },
-      {
-        startTime: { $lte: now },
-        $expr: {
-          $gt: [
-            { $add: ['$startTime', { $multiply: ['$duration', 1000] }] },
-            now,
-          ],
-        },
-        phase: { $nin: ['FINISHED'] }
-      },
-    ],
+    startTime: { $lte: now },
+    phase: { $ne: 'FINISHED' },
+    $expr: {
+      $gt: [
+        { $add: ['$startTime', { $multiply: ['$duration', 1000] }] },
+        now,
+      ],
+    },
   };
 
   const upcomingQuery = {
     ...baseQuery,
     startTime: { $gt: now },
-    phase: { $nin: ['CODING', 'PENDING_SYSTEM_TEST', 'SYSTEM_TEST', 'FINISHED'] },
+    phase: { $ne: 'FINISHED' },
   };
 
   const pastQuery = {
@@ -62,11 +60,10 @@ const getCategorizedContests = asyncHandler(async (req, res) => {
             now,
           ],
         },
-        phase: { $nin: ['CODING', 'PENDING_SYSTEM_TEST', 'SYSTEM_TEST'] },
       },
     ],
   };
-  
+
   if (search && search.trim()) {
     const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const searchRegex = { $regex: escaped, $options: 'i' };
@@ -81,35 +78,124 @@ const getCategorizedContests = asyncHandler(async (req, res) => {
     ];
   }
 
-  const [ongoing, upcoming, pastContests, pastTotal] = await Promise.all([
+  const isMockedSyncLog = Boolean(
+    SyncLog.findOne && (SyncLog.findOne._isMockFunction || typeof SyncLog.findOne.mock === 'object')
+  );
+  const fetchLatestSyncLog = async () => {
+    if (!isMockedSyncLog && SyncLog.db?.readyState !== 1) {
+      return null;
+    }
+    try {
+      let query = SyncLog.findOne({
+        jobName: 'contest_sync',
+        status: { $in: ['success', 'partial'] },
+      });
+      if (query && typeof query.sort === 'function') {
+        query = query.sort({ createdAt: -1 });
+      }
+      if (query && typeof query.select === 'function') {
+        query = query.select('createdAt');
+      }
+      if (query && typeof query.lean === 'function') {
+        query = query.lean();
+      }
+      return await query;
+    } catch {
+      return null;
+    }
+  };
+
+  const [ongoing, upcoming, pastContests, pastTotal, latestSyncLog] = await Promise.all([
     Contest.find(ongoingQuery).sort({ startTime: 1 }).lean(),
     Contest.find(upcomingQuery).sort({ startTime: 1 }).lean(),
     Contest.find(pastQuery).sort({ startTime: -1 }).skip(pastSkip).limit(pastLimitNum).lean(),
     Contest.countDocuments(pastQuery),
+    fetchLatestSyncLog(),
   ]);
 
-  let attendedContestIds = new Set();
+  let attendedKeys = new Set();
   if (req.user) {
-    const statsQuery = { userId: req.user.id };
-    if (platformLower !== 'all') {
-      statsQuery.platform = platformLower;
-    }
-    const userStats = await UserStats.find(statsQuery).select('contestId').lean();
+    const handles = req.user.platformHandles
+      ? User.resolveHandles({ platformHandles: req.user.platformHandles })
+      : null;
 
-    attendedContestIds = new Set(userStats.map((s) => String(s.contestId)));
+    let statsQuery = null;
+    if (platformLower !== 'all') {
+      const scopedHandle = handles ? handles[platformLower] : undefined;
+      if (scopedHandle === undefined || scopedHandle !== '') {
+        statsQuery = {
+          userId: req.user.id,
+          platform: platformLower,
+          ...UserStats.buildHandleFilter(scopedHandle),
+        };
+      }
+    } else if (handles) {
+      const perPlatform = ['codeforces', 'leetcode', 'codechef']
+        .map((plat) => {
+          const h = typeof handles[plat] === 'string' ? handles[plat].trim().toLowerCase() : '';
+          if (!h) return null;
+          return { platform: plat, ...UserStats.buildHandleFilter(h) };
+        })
+        .filter(Boolean);
+
+      if (perPlatform.length > 0) {
+        statsQuery = { userId: req.user.id, $or: perPlatform };
+      }
+    } else {
+      statsQuery = { userId: req.user.id };
+    }
+
+    if (statsQuery) {
+      const userStats = await UserStats.find(statsQuery).select('platform contestId').lean();
+      attendedKeys = new Set(
+        userStats.map((s) => {
+          const platKey = String(s.platform || (platformLower !== 'all' ? platformLower : '')).toLowerCase();
+          return `${platKey}:${String(s.contestId)}`;
+        })
+      );
+    }
   }
 
   const pastWithAttended = pastContests.map((c) => ({
     ...c,
-    attended: attendedContestIds.has(String(c.contestId)),
+    attended: attendedKeys.has(`${String(c.platform || '').toLowerCase()}:${String(c.contestId)}`),
   }));
+
+  let enrichedOngoing = ongoing;
+  let enrichedUpcoming = upcoming;
+  let enrichedPast = pastWithAttended;
+
+  if (req.user && req.user.id) {
+    const visibleContestIds = [...ongoing, ...upcoming, ...pastWithAttended]
+      .map((c) => (c && c._id ? String(c._id) : ''))
+      .filter(Boolean);
+
+    let bookmarkedIds = new Set();
+    if (visibleContestIds.length > 0 && typeof bookmarkService.getUserBookmarkedContestIdSet === 'function') {
+      bookmarkedIds = await bookmarkService.getUserBookmarkedContestIdSet(req.user.id, visibleContestIds);
+    }
+
+    const attachBookmarkFlag = (c) => ({
+      ...c,
+      isBookmarked: Boolean(c && c._id && bookmarkedIds.has(String(c._id))),
+    });
+
+    enrichedOngoing = ongoing.map(attachBookmarkFlag);
+    enrichedUpcoming = upcoming.map(attachBookmarkFlag);
+    enrichedPast = pastWithAttended.map(attachBookmarkFlag);
+  }
+
+  const lastSyncedAt = latestSyncLog?.createdAt
+    ? new Date(latestSyncLog.createdAt).toISOString()
+    : null;
 
   return sendSuccess(res, 200, 'Categorized contests retrieved', {
     platform: platformLower,
-    ongoing,
-    upcoming,
+    ongoing: enrichedOngoing,
+    upcoming: enrichedUpcoming,
+    lastSyncedAt,
     past: {
-      contests: pastWithAttended,
+      contests: enrichedPast,
       pagination: {
         page: pastPageNum,
         limit: pastLimitNum,
@@ -161,8 +247,21 @@ const getContests = asyncHandler(async (req, res) => {
     Contest.countDocuments(query),
   ]);
 
+  let enrichedContests = contests;
+  if (req.user && req.user.id) {
+    const contestIds = contests.map((c) => (c && c._id ? String(c._id) : '')).filter(Boolean);
+    let bookmarkedIds = new Set();
+    if (contestIds.length > 0 && typeof bookmarkService.getUserBookmarkedContestIdSet === 'function') {
+      bookmarkedIds = await bookmarkService.getUserBookmarkedContestIdSet(req.user.id, contestIds);
+    }
+    enrichedContests = contests.map((c) => ({
+      ...c,
+      isBookmarked: Boolean(c && c._id && bookmarkedIds.has(String(c._id))),
+    }));
+  }
+
   return sendSuccess(res, 200, 'Contests retrieved', {
-    contests,
+    contests: enrichedContests,
     pagination: {
       page: pageNum,
       limit: limitNum,

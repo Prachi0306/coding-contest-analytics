@@ -30,6 +30,23 @@ const submissionSchema = new mongoose.Schema(
       default: 'OK', 
       trim: true,
     },
+    platform: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
+    handle: {
+      type: String,
+      trim: true,
+      lowercase: true,
+      default: '',
+    },
+    attributionSource: {
+      type: String,
+      trim: true,
+      default: '',
+    },
     isDuringContest: {
       type: Boolean,
       default: false,

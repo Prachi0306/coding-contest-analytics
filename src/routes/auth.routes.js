@@ -8,6 +8,8 @@ const {
   registerLimiter,
   verifyLimiter,
   resendLimiter,
+  forgotPasswordLimiter,
+  resetPasswordLimiter,
   changePasswordLimiter,
   accountMutationLimiter,
 } = require('../middleware/rateLimiter');
@@ -34,6 +36,20 @@ router.post(
   resendLimiter,
   validate(authSchemas.resendVerification),
   authController.resendVerification
+);
+
+router.post(
+  '/forgot-password',
+  forgotPasswordLimiter,
+  validate(authSchemas.forgotPassword),
+  authController.forgotPassword
+);
+
+router.post(
+  '/reset-password',
+  resetPasswordLimiter,
+  validate(authSchemas.resetPassword),
+  authController.resetPassword
 );
 
 

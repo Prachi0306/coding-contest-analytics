@@ -1,35 +1,97 @@
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
 import { platformsAPI, statsAPI, syncAPI, resolveAssetUrl } from '../api';
-import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend, PieChart, Pie, Cell } from 'recharts';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  ErrorBanner,
+  PageLoader,
+  PlatformBadge,
+  Skeleton,
+  useToast,
+} from '../components/ui';
+import {
+  DONUT_COLORS,
+  PLATFORM_COLORS,
+  buildDashboardHandlesKey,
+  computeDashboardDerivedData,
+  formatSyncError,
+  formatSyncTimestamp,
+  hasActiveBackgroundSync,
+  interpretSyncResponse,
+} from '../utils/dashboardUtils';
+import {
+  CartesianGrid,
+  Cell,
+  Legend,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 
-const PLATFORM_COLORS = {
-  codeforces: { main: '#a78bfa', bg: 'rgba(108, 92, 231, 0.12)', border: 'rgba(108, 92, 231, 0.3)', label: 'Codeforces' },
-  leetcode: { main: '#f0a030', bg: 'rgba(240, 160, 48, 0.12)', border: 'rgba(240, 160, 48, 0.3)', label: 'LeetCode' },
-  codechef: { main: '#22d3ee', bg: 'rgba(6, 182, 212, 0.12)', border: 'rgba(6, 182, 212, 0.3)', label: 'CodeChef' },
+const POLL_DELAYS_MS = [2500, 3500, 4500, 5000];
+
+const SYNC_BADGE_MAP = {
+  success: { variant: 'positive', label: 'Synced' },
+  queued: { variant: 'info', label: 'Queued' },
+  syncing: { variant: 'info', label: 'Syncing' },
+  pending: { variant: 'secondary', label: 'Pending' },
+  failed: { variant: 'negative', label: 'Sync failed' },
 };
 
-const DONUT_COLORS = ['#a78bfa', '#f0a030', '#22d3ee', '#34d399', '#f87171', '#fbbf24', '#fb923c', '#818cf8'];
-
 export default function DashboardPage() {
-  const user = useAuthStore(state => state.user);
-  
+  const user = useAuthStore((state) => state.user);
+  const toast = useToast();
+
   const [platforms, setPlatforms] = useState([]);
   const [failedPlatforms, setFailedPlatforms] = useState([]);
+  const [platformSyncStatus, setPlatformSyncStatus] = useState({});
   const [leaderboard, setLeaderboard] = useState([]);
-  
+  const [leaderboardError, setLeaderboardError] = useState('');
+
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [refreshError, setRefreshError] = useState('');
+  const [hasLoadedData, setHasLoadedData] = useState(false);
+
   const [syncing, setSyncing] = useState(false);
-  const [syncMsg, setSyncMsg] = useState('');
+  const [syncBanner, setSyncBanner] = useState(null);
   const [refreshingInBackground, setRefreshingInBackground] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState(null);
+  const [lastSyncAttemptAt, setLastSyncAttemptAt] = useState(null);
   const [avatarLoadError, setAvatarLoadError] = useState(false);
 
+  const requestSeqRef = useRef(0);
+  const mountedRef = useRef(true);
+  const syncInFlightRef = useRef(false);
+  const pollTimerRef = useRef(null);
+
   const resolvedAvatarUrl = resolveAssetUrl(user?.avatar);
+  const handlesKey = buildDashboardHandlesKey(user);
 
   useEffect(() => {
     setAvatarLoadError(false);
   }, [user?.avatar]);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, []);
 
   const [visibleGraphs, setVisibleGraphs] = useState({
     codeforces: true,
@@ -38,128 +100,258 @@ export default function DashboardPage() {
   });
 
   const toggleGraph = (platform) => {
-    setVisibleGraphs(prev => ({ ...prev, [platform]: !prev[platform] }));
+    setVisibleGraphs((prev) => ({ ...prev, [platform]: !prev[platform] }));
   };
 
-  const fetchData = async (silent = false) => {
-    if (!silent) setLoading(true);
+  const fetchData = useCallback(async ({ silent = false } = {}) => {
+    const reqSeq = ++requestSeqRef.current;
+
+    if (!silent) {
+      setLoading(true);
+      setLoadError('');
+    } else {
+      setRefreshError('');
+    }
+
     try {
-      const [profRes, leadRes] = await Promise.all([
-        platformsAPI.getProfile().catch(() => ({ data: { platforms: [], failedPlatforms: [] } })),
-        statsAPI.getLeaderboard({ platform: 'codeforces', limit: 10 }).catch(() => ({ data: {} })),
+      const [profResult, leadResult] = await Promise.allSettled([
+        platformsAPI.getProfile(),
+        statsAPI.getLeaderboard({ platform: 'codeforces', limit: 10 }),
       ]);
 
-      setPlatforms(profRes.data?.platforms || []);
-      setFailedPlatforms(profRes.data?.failedPlatforms || []);
-      setLeaderboard(leadRes.data?.leaderboard || []);
-      setRefreshingInBackground(Boolean(profRes.data?.refreshing));
-      setLastSyncedAt(profRes.data?.lastSyncedAt || null);
-      return profRes.data;
-    } catch (err) {
-      console.error('Fetch error:', err);
-      return null;
-    } finally {
-      if (!silent) setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    let refreshTimer;
-    fetchData().then((data) => {
-      if (data?.refreshing) {
-        refreshTimer = setTimeout(() => {
-          fetchData(true);
-        }, 4000);
+      if (!mountedRef.current || reqSeq !== requestSeqRef.current) {
+        return null;
       }
-    });
-    return () => {
-      if (refreshTimer) clearTimeout(refreshTimer);
-    };
+
+      if (profResult.status === 'rejected') {
+        const msg =
+          profResult.reason?.message || 'Unable to load dashboard profile data right now.';
+        if (!silent) {
+          setLoadError(msg);
+        } else {
+          setRefreshError(msg);
+        }
+        return null;
+      }
+
+      const profData = profResult.value?.data || {};
+      setPlatforms(profData.platforms || []);
+      setFailedPlatforms(profData.failedPlatforms || []);
+      setPlatformSyncStatus(profData.platformSyncStatus || {});
+      setRefreshingInBackground(Boolean(profData.refreshing));
+      setLastSyncedAt(profData.lastSyncedAt || null);
+      setLastSyncAttemptAt(profData.lastSyncAttemptAt || profData.lastSyncedAt || null);
+      setHasLoadedData(true);
+      setLoadError('');
+      setRefreshError('');
+
+      if (leadResult.status === 'fulfilled') {
+        setLeaderboard(leadResult.value?.data?.leaderboard || []);
+        setLeaderboardError('');
+      } else {
+        setLeaderboardError(leadResult.reason?.message || 'Leaderboard rank temporarily unavailable');
+      }
+
+      return profData;
+    } finally {
+      if (mountedRef.current && reqSeq === requestSeqRef.current && !silent) {
+        setLoading(false);
+      }
+    }
   }, []);
 
+  const schedulePoll = useCallback(
+    (attemptIndex = 0, { reportCompletionBanner = false } = {}) => {
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+
+      if (attemptIndex >= POLL_DELAYS_MS.length) {
+        if (mountedRef.current && reportCompletionBanner) {
+          setSyncBanner({
+            variant: 'info',
+            title: 'Background sync still running',
+            message:
+              'External platform servers are taking longer than expected. Refresh in a few moments to see updated stats.',
+          });
+        }
+        return;
+      }
+
+      pollTimerRef.current = setTimeout(async () => {
+        pollTimerRef.current = null;
+        if (!mountedRef.current) return;
+
+        const latestData = await fetchData({ silent: true });
+        if (!mountedRef.current || !latestData) return;
+
+        if (hasActiveBackgroundSync(latestData)) {
+          schedulePoll(attemptIndex + 1, { reportCompletionBanner });
+          return;
+        }
+
+        if (reportCompletionBanner) {
+          const failedList = latestData.failedPlatforms || [];
+          const syncedList = (latestData.platforms || []).filter(
+            (p) => p.status === 'success'
+          );
+
+          if (failedList.length > 0 && syncedList.length > 0) {
+            setSyncBanner({
+              variant: 'warning',
+              title: 'Background sync finished with partial failures',
+              message: `Failed: ${failedList.map((f) => `${f.platform} (${f.error})`).join('; ')}.`,
+            });
+          } else if (failedList.length > 0) {
+            setSyncBanner({
+              variant: 'error',
+              title: 'Sync failed',
+              message: failedList.map((f) => `${f.platform}: ${f.error}`).join('; '),
+            });
+          } else {
+            setSyncBanner({
+              variant: 'success',
+              title: 'Sync complete',
+              message: 'Your platform stats have finished syncing.',
+            });
+            toast.success('Platform stats synced');
+          }
+        }
+      }, POLL_DELAYS_MS[attemptIndex]);
+    },
+    [fetchData, toast]
+  );
+
+  useEffect(() => {
+    if (!user?.id && !user?._id) return undefined;
+
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+
+    fetchData({ silent: false }).then((data) => {
+      if (mountedRef.current && hasActiveBackgroundSync(data)) {
+        schedulePoll(0, { reportCompletionBanner: false });
+      }
+    });
+
+    return () => {
+      if (pollTimerRef.current) {
+        clearTimeout(pollTimerRef.current);
+        pollTimerRef.current = null;
+      }
+    };
+  }, [user?.id, user?._id, handlesKey, fetchData, schedulePoll]);
+
   const handleSync = async () => {
+    if (syncInFlightRef.current || syncing || platforms.length === 0) return;
+    syncInFlightRef.current = true;
     setSyncing(true);
-    setSyncMsg('');
+
+    if (pollTimerRef.current) {
+      clearTimeout(pollTimerRef.current);
+      pollTimerRef.current = null;
+    }
+
+    setSyncBanner({
+      variant: 'info',
+      title: 'Sync in progress',
+      message: 'Contacting connected platforms...',
+    });
+
     try {
-      await syncAPI.syncMyRatings();
-      setSyncMsg('Sync queued! Refreshing in background...');
-      setTimeout(() => {
-        fetchData();
-        setSyncing(false);
-      }, 3000);
+      const res = await syncAPI.syncMyRatings();
+      if (!mountedRef.current) return;
+
+      const outcome = interpretSyncResponse(res?.data);
+      setSyncBanner(outcome.banner);
+
+      const refreshed = await fetchData({ silent: true });
+      if (!mountedRef.current) return;
+
+      if (outcome.shouldPoll || hasActiveBackgroundSync(refreshed)) {
+        schedulePoll(0, { reportCompletionBanner: true });
+      } else if (outcome.banner.variant === 'success') {
+        toast.success('Platform stats synced');
+      }
     } catch (err) {
-      setSyncMsg(err.message || 'Sync failed');
-      setSyncing(false);
+      if (!mountedRef.current) return;
+      setSyncBanner(formatSyncError(err));
+    } finally {
+      syncInFlightRef.current = false;
+      if (mountedRef.current) {
+        setSyncing(false);
+      }
     }
   };
 
-  const allEvents = [];
-  platforms.forEach(p => {
-    (p.contests || []).forEach(c => {
-      if (c.timestamp) {
-        allEvents.push({
-          platform: p.platform,
-          timestamp: new Date(c.timestamp).getTime(),
-          rating: c.rating || c.newRating,
-          contestName: c.contestName,
-          rank: c.rank,
-          contestId: c.contestId || c._id
-        });
-      }
-    });
-  });
+  const {
+    chartData,
+    ratedCountByPlatform,
+    recentContests,
+    contestsPerPlatform,
+    totalContests,
+    userRank,
+    maxRating,
+  } = useMemo(
+    () => computeDashboardDerivedData(platforms, leaderboard, user),
+    [platforms, leaderboard, user]
+  );
 
-  allEvents.sort((a, b) => a.timestamp - b.timestamp);
-
-  const chartData = [];
-  let lastRatings = { codeforces: null, leetcode: null, codechef: null };
-
-  allEvents.forEach(event => {
-    lastRatings[event.platform] = event.rating;
-    chartData.push({
-      timestamp: event.timestamp,
-      name: new Date(event.timestamp).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
-      codeforces: lastRatings.codeforces,
-      leetcode: lastRatings.leetcode,
-      codechef: lastRatings.codechef,
-    });
-  });
-
-  const recentContests = [...allEvents].reverse().slice(0, 8);
-
-  const contestsPerPlatform = platforms.map(p => ({
-    name: PLATFORM_COLORS[p.platform]?.label || p.platform,
-    value: (p.contests || []).length,
-    platform: p.platform,
-  })).filter(d => d.value > 0);
-
-  const totalContests = platforms.reduce((sum, p) => sum + (p.contests || []).length, 0);
-
-  const userRank = leaderboard.findIndex(u => u.userId === user?.id) + 1;
-
-  const maxRating = platforms.reduce((max, p) => Math.max(max, p.maxRating || 0), 0);
-
-  if (loading) {
+  if (loading && !hasLoadedData) {
     return (
       <div className="page">
-        <div className="container loading-page">
-          <div className="spinner" />
-          <p className="loading-page__text">Loading dashboard...</p>
+        <div className="container">
+          <PageLoader label="Loading dashboard...">
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+              <Skeleton variant="card" height={130} />
+              <div className="stats-grid">
+                <Skeleton variant="card" />
+                <Skeleton variant="card" />
+                <Skeleton variant="card" />
+              </div>
+              <Skeleton variant="card" height={280} />
+            </div>
+          </PageLoader>
         </div>
       </div>
     );
   }
 
+  if (loadError && !hasLoadedData) {
+    return (
+      <div className="page">
+        <div className="container">
+          <ErrorBanner
+            title="Could not load your dashboard"
+            message={loadError}
+            onRetry={() => fetchData({ silent: false })}
+            retryLabel="Retry Dashboard Load"
+          />
+        </div>
+      </div>
+    );
+  }
+
+  const showLatestAttemptNote =
+    Boolean(lastSyncAttemptAt) &&
+    lastSyncAttemptAt !== lastSyncedAt;
+
   return (
     <div className="page">
       <div className="container">
-        <div className="card" style={{ marginBottom: 'var(--space-xl)', padding: '28px 32px' }}>
+        <Card style={{ marginBottom: 'var(--space-lg)', padding: '28px 32px' }}>
           <div className="profile-hero" style={{ marginBottom: 0 }}>
-            <div className="profile-avatar" style={{ overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+            <div
+              className="profile-avatar"
+              style={{ overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+            >
               {resolvedAvatarUrl && !avatarLoadError ? (
                 <img
                   src={resolvedAvatarUrl}
-                  alt={user.username}
+                  alt={user?.username || 'User avatar'}
                   onError={() => setAvatarLoadError(true)}
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
@@ -170,326 +362,459 @@ export default function DashboardPage() {
             <div className="profile-info">
               <h1>{user?.username || 'User'}</h1>
               <p className="profile-subtitle">
-                Max: {maxRating > 0 ? maxRating.toLocaleString() : '—'}
+                Peak Rating: {maxRating !== null ? maxRating.toLocaleString() : '—'}
               </p>
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
-              {userRank > 0 && (
-                <div className="profile-rank">
-                  <div className="rank-label">Global Rank</div>
-                  <div className="rank-number">#{userRank}</div>
+              {platforms.length > 0 && (
+                <div
+                  style={{
+                    marginTop: '6px',
+                    fontSize: '0.78rem',
+                    color: 'var(--text-muted)',
+                    display: 'flex',
+                    flexWrap: 'wrap',
+                    gap: '12px',
+                  }}
+                >
+                  <span>
+                    Last successful sync: <strong>{formatSyncTimestamp(lastSyncedAt)}</strong>
+                  </span>
+                  {showLatestAttemptNote && (
+                    <span>
+                      Latest attempt: {formatSyncTimestamp(lastSyncAttemptAt)}
+                    </span>
+                  )}
                 </div>
               )}
-              <button
-                className="btn btn--primary"
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
+              {userRank > 0 ? (
+                <div className="profile-rank">
+                  <div className="rank-label">CF Global Rank</div>
+                  <div className="rank-number">#{userRank}</div>
+                </div>
+              ) : leaderboardError ? (
+                <div className="profile-rank">
+                  <div className="rank-label">CF Rank</div>
+                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Unavailable</div>
+                </div>
+              ) : null}
+              <Button
+                id="dashboard-sync-btn"
+                variant="primary"
                 onClick={handleSync}
+                loading={syncing}
                 disabled={syncing || platforms.length === 0}
               >
-                {syncing ? '⏳ Syncing...' : '🔄 Sync Data'}
-              </button>
+                {syncing ? 'Syncing...' : '🔄 Sync Data'}
+              </Button>
             </div>
           </div>
-        </div>
+        </Card>
 
-        {syncMsg && (
-          <div className={`alert ${(/fail|error|timeout|exceeded/i).test(syncMsg) ? 'alert--error' : 'alert--success'}`}>
-            {syncMsg}
-          </div>
+        {refreshError && (
+          <ErrorBanner
+            variant="warning"
+            title="Could not refresh latest stats"
+            message={`${refreshError} Showing last loaded snapshot.`}
+            onRetry={() => fetchData({ silent: true })}
+            onDismiss={() => setRefreshError('')}
+            style={{ marginBottom: '20px' }}
+          />
         )}
 
-        {refreshingInBackground && !syncMsg && (
-          <div className="alert alert--info" style={{ marginBottom: '20px' }}>
-            ⏳ Refreshing latest platform stats in the background
-            {lastSyncedAt ? ` (last synced ${new Date(lastSyncedAt).toLocaleString()})` : ''}...
-          </div>
+        {syncBanner && (
+          <Alert
+            variant={syncBanner.variant}
+            onDismiss={() => setSyncBanner(null)}
+            style={{ marginBottom: '20px' }}
+          >
+            <strong>{syncBanner.title}:</strong> {syncBanner.message}
+          </Alert>
+        )}
+
+        {refreshingInBackground && !syncBanner && (
+          <Alert variant="info" style={{ marginBottom: '20px' }}>
+            Refreshing stale platform stats in the background. Last successful sync:{' '}
+            <strong>{formatSyncTimestamp(lastSyncedAt)}</strong>.
+          </Alert>
         )}
 
         {failedPlatforms.length > 0 && (
-          <div className="alert alert--warning" style={{ marginBottom: '24px' }}>
-            <strong>⚠️ Warning:</strong> The following platforms failed to sync:
-            <ul style={{ marginTop: '8px', paddingLeft: '20px' }}>
-              {failedPlatforms.map((fp, idx) => (
-                <li key={idx}>
-                  <strong>{fp.platform}</strong> ({fp.handle}): {fp.error}
+          <Alert variant="warning" style={{ marginBottom: '24px' }}>
+            <strong>Partial sync warnings:</strong> Latest sync could not update all platforms
+            (any cached stats shown below remain from the last successful sync):
+            <ul style={{ marginTop: '8px', paddingLeft: '20px', marginBottom: 0 }}>
+              {failedPlatforms.map((fp) => (
+                <li key={`${fp.platform}-${fp.handle || 'default'}`}>
+                  <strong>{PLATFORM_COLORS[fp.platform]?.label || fp.platform}</strong>
+                  {fp.handle ? ` (${fp.handle})` : ''}: {fp.error}
                 </li>
               ))}
             </ul>
-          </div>
+          </Alert>
         )}
 
         {platforms.length === 0 ? (
-          <div className="empty-state">
-            <div className="empty-state__icon">📊</div>
-            <h2 className="empty-state__title">No stats available</h2>
-            <p>Connect your competitive programming platforms to start tracking your stats.</p>
-            <a href="/settings" className="btn btn--primary" style={{ marginTop: '16px', textDecoration: 'none' }}>
-              ⚙️ Go to Settings
-            </a>
-          </div>
+          <EmptyState
+            icon="📊"
+            title="No platforms connected"
+            description="Connect your Codeforces, LeetCode, or CodeChef handles to start tracking ratings and contest history."
+            action={
+              <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+                <Button as={Link} to="/connect-platforms" variant="primary">
+                  Connect Platforms
+                </Button>
+                <Button as={Link} to="/settings" variant="secondary">
+                  Settings
+                </Button>
+              </div>
+            }
+          />
         ) : (
           <>
-            <div className="card" style={{ marginBottom: 'var(--space-xl)', padding: '24px 32px' }}>
+            <Card style={{ marginBottom: 'var(--space-xl)', padding: '24px 32px' }}>
               <div className="dashboard-stats-row" style={{ marginBottom: 0 }}>
-                {platforms.map(platform => {
+                {platforms.map((platform) => {
                   const pc = PLATFORM_COLORS[platform.platform] || {};
+                  const meta = platformSyncStatus[platform.platform];
+                  const effectiveSyncState = meta?.status || platform.status || 'pending';
+                  const badgeCfg = SYNC_BADGE_MAP[effectiveSyncState] || SYNC_BADGE_MAP.pending;
+
+                  let valueDisplay = '—';
+                  if (platform.rating !== null && platform.rating !== undefined) {
+                    valueDisplay = platform.rating.toLocaleString();
+                  } else if (platform.status === 'success') {
+                    valueDisplay = 'Unrated';
+                  }
+
                   return (
                     <div key={platform.platform} className="dash-stat">
                       <div className="dash-stat__value" style={{ color: pc.main }}>
-                        {platform.rating ?? '—'}
+                        {valueDisplay}
                       </div>
-                      <div className="dash-stat__label" style={{ textTransform: 'capitalize' }}>
-                        {platform.platform} Rating
+                      <div
+                        className="dash-stat__label"
+                        style={{
+                          textTransform: 'capitalize',
+                          display: 'flex',
+                          alignItems: 'center',
+                          justifyContent: 'center',
+                          gap: '6px',
+                          flexWrap: 'wrap',
+                        }}
+                      >
+                        <span>{platform.platform}</span>
+                        <Badge variant={badgeCfg.variant} dot>
+                          {badgeCfg.label}
+                        </Badge>
+                      </div>
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
+                        @{platform.handle}
+                        {platform.stale ? ' · stale' : ''}
                       </div>
                     </div>
                   );
                 })}
                 <div className="dash-stat">
                   <div className="dash-stat__value" style={{ color: '#34d399' }}>
-                    {maxRating > 0 ? maxRating.toLocaleString() : '—'}
+                    {maxRating !== null ? maxRating.toLocaleString() : '—'}
                   </div>
                   <div className="dash-stat__label">Highest Rating</div>
                 </div>
                 <div className="dash-stat">
                   <div className="dash-stat__value" style={{ color: '#fbbf24' }}>
-                    {totalContests}
+                    {totalContests.toLocaleString()}
                   </div>
-                  <div className="dash-stat__label">Contests Played</div>
+                  <div className="dash-stat__label">Contests Recorded</div>
                 </div>
               </div>
-            </div>
+            </Card>
 
-            {chartData.length > 0 && (
-              <div className="card" style={{ marginBottom: 'var(--space-xl)' }}>
-                <div className="card-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
-                  <div>
-                    <h2 className="card-title">Multi-Platform Rating History</h2>
-                    <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      {chartData.length} total contests
-                    </span>
-                  </div>
-                  <div className="graph-toggles" style={{ marginLeft: 'auto' }}>
-                    {platforms.some(p => p.platform === 'codeforces') && (
-                      <button
-                        className={`graph-toggle codeforces ${visibleGraphs.codeforces ? 'active' : ''}`}
-                        onClick={() => toggleGraph('codeforces')}
-                      >
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#a78bfa', display: 'inline-block' }} />
-                        Codeforces
-                      </button>
-                    )}
-                    {platforms.some(p => p.platform === 'leetcode') && (
-                      <button
-                        className={`graph-toggle leetcode ${visibleGraphs.leetcode ? 'active' : ''}`}
-                        onClick={() => toggleGraph('leetcode')}
-                      >
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f0a030', display: 'inline-block' }} />
-                        LeetCode
-                      </button>
-                    )}
-                    {platforms.some(p => p.platform === 'codechef') && (
-                      <button
-                        className={`graph-toggle codechef ${visibleGraphs.codechef ? 'active' : ''}`}
-                        onClick={() => toggleGraph('codechef')}
-                      >
-                        <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22d3ee', display: 'inline-block' }} />
-                        CodeChef
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <ResponsiveContainer width="100%" height={340}>
-                  <LineChart data={chartData}>
-                    <defs>
-                      <linearGradient id="cfGrad" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#6c5ce7" />
-                        <stop offset="100%" stopColor="#a78bfa" />
-                      </linearGradient>
-                      <linearGradient id="lcGrad" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#e09000" />
-                        <stop offset="100%" stopColor="#f0c060" />
-                      </linearGradient>
-                      <linearGradient id="ccGrad" x1="0" y1="0" x2="1" y2="0">
-                        <stop offset="0%" stopColor="#0891b2" />
-                        <stop offset="100%" stopColor="#22d3ee" />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(124,92,252,0.08)" />
-                    <XAxis
-                      dataKey="name"
-                      tick={{ fill: '#5a6a85', fontSize: 11 }}
-                      interval={Math.ceil(chartData.length / 8)}
-                      axisLine={{ stroke: 'rgba(124,92,252,0.1)' }}
-                      tickLine={false}
-                    />
-                    <YAxis
-                      tick={{ fill: '#5a6a85', fontSize: 11 }}
-                      domain={['auto', 'auto']}
-                      axisLine={{ stroke: 'rgba(124,92,252,0.1)' }}
-                      tickLine={false}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        background: 'rgba(15, 20, 45, 0.95)',
-                        border: '1px solid rgba(124,92,252,0.2)',
-                        borderRadius: '12px',
-                        color: '#eef2ff',
-                        fontSize: '0.82rem',
-                        boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-                        backdropFilter: 'blur(12px)',
-                      }}
-                    />
-                    <Legend />
-                    {visibleGraphs.codeforces && (
-                      <Line
-                        type="monotone"
-                        dataKey="codeforces"
-                        name="Codeforces"
-                        stroke="url(#cfGrad)"
-                        strokeWidth={2.5}
-                        dot={false}
-                        connectNulls={false}
-                        activeDot={{ r: 5, fill: '#a78bfa', stroke: '#6c5ce7', strokeWidth: 2 }}
-                      />
-                    )}
-                    {visibleGraphs.leetcode && (
-                      <Line
-                        type="monotone"
-                        dataKey="leetcode"
-                        name="LeetCode"
-                        stroke="url(#lcGrad)"
-                        strokeWidth={2.5}
-                        dot={false}
-                        connectNulls={false}
-                        activeDot={{ r: 5, fill: '#f0c060', stroke: '#e09000', strokeWidth: 2 }}
-                      />
-                    )}
-                    {visibleGraphs.codechef && (
-                      <Line
-                        type="monotone"
-                        dataKey="codechef"
-                        name="CodeChef"
-                        stroke="url(#ccGrad)"
-                        strokeWidth={2.5}
-                        dot={false}
-                        connectNulls={false}
-                        activeDot={{ r: 5, fill: '#22d3ee', stroke: '#0891b2', strokeWidth: 2 }}
-                      />
-                    )}
-                  </LineChart>
-                </ResponsiveContainer>
-              </div>
-            )}
-
-            <div className="submissions-grid">
-              {recentContests.length > 0 && (
-                <div className="card">
-                  <div className="card-header">
-                    <h2 className="card-title">Recent Submissions</h2>
-                  </div>
-                  <div className="table-wrapper" style={{ border: 'none', background: 'transparent' }}>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Platform</th>
-                          <th>Contest</th>
-                          <th>Rank</th>
-                          <th>Rating</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {recentContests.map((h, i) => {
-                          const pc = PLATFORM_COLORS[h.platform] || {};
-                          return (
-                            <tr key={h.contestId || i}>
-                              <td>
-                                <span className={`badge badge--${h.platform}`}>
-                                  {pc.label || h.platform}
-                                </span>
-                              </td>
-                              <td style={{ maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontWeight: 500 }}>
-                                {h.contestName}
-                              </td>
-                              <td style={{ fontWeight: 600 }}>{h.rank}</td>
-                              <td>
-                                <span className={`rating-value ${h.platform}`}>
-                                  {h.rating}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-              )}
-
-              {contestsPerPlatform.length > 0 && (
-                <div className="card" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                  <h2 className="card-title" style={{ marginBottom: '16px', alignSelf: 'flex-start' }}>
-                    Contests Breakdown
-                  </h2>
-                  <div style={{ position: 'relative', width: '220px', height: '220px' }}>
-                    <ResponsiveContainer width="100%" height="100%">
-                      <PieChart>
-                        <Pie
-                          data={contestsPerPlatform}
-                          cx="50%"
-                          cy="50%"
-                          innerRadius={60}
-                          outerRadius={95}
-                          paddingAngle={4}
-                          dataKey="value"
-                          stroke="none"
-                        >
-                          {contestsPerPlatform.map((entry, index) => (
-                            <Cell
-                              key={entry.name}
-                              fill={PLATFORM_COLORS[entry.platform]?.main || DONUT_COLORS[index % DONUT_COLORS.length]}
-                            />
-                          ))}
-                        </Pie>
+            {totalContests === 0 ? (
+              <EmptyState
+                icon={refreshingInBackground ? '⏳' : '📈'}
+                title={
+                  refreshingInBackground
+                    ? 'Syncing initial contest history'
+                    : 'No contest history available yet'
+                }
+                description={
+                  failedPlatforms.length > 0
+                    ? 'One or more platforms failed to sync. Check the warning above and retry Sync Data.'
+                    : 'Your connected profiles have no recorded contests yet. Click Sync Data to fetch the latest results.'
+                }
+                action={
+                  <Button
+                    variant="primary"
+                    onClick={handleSync}
+                    loading={syncing}
+                    disabled={syncing}
+                  >
+                    {syncing ? 'Syncing...' : '🔄 Sync Data'}
+                  </Button>
+                }
+              />
+            ) : (
+              <>
+                {chartData.length > 0 ? (
+                  <Card style={{ marginBottom: 'var(--space-xl)' }}>
+                    <div className="card-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
+                      <div>
+                        <h2 className="card-title">Multi-Platform Rating History</h2>
+                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                          {chartData.length} rated contest{chartData.length === 1 ? '' : 's'}
+                        </span>
+                      </div>
+                      <div className="graph-toggles" style={{ marginLeft: 'auto' }}>
+                        {platforms.some((p) => p.platform === 'codeforces') && (
+                          <button
+                            type="button"
+                            className={`graph-toggle codeforces ${visibleGraphs.codeforces ? 'active' : ''}`}
+                            onClick={() => toggleGraph('codeforces')}
+                          >
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#a78bfa', display: 'inline-block' }} />
+                            Codeforces
+                          </button>
+                        )}
+                        {platforms.some((p) => p.platform === 'leetcode') && (
+                          <button
+                            type="button"
+                            className={`graph-toggle leetcode ${visibleGraphs.leetcode ? 'active' : ''}`}
+                            onClick={() => toggleGraph('leetcode')}
+                          >
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f0a030', display: 'inline-block' }} />
+                            LeetCode
+                          </button>
+                        )}
+                        {platforms.some((p) => p.platform === 'codechef') && (
+                          <button
+                            type="button"
+                            className={`graph-toggle codechef ${visibleGraphs.codechef ? 'active' : ''}`}
+                            onClick={() => toggleGraph('codechef')}
+                          >
+                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22d3ee', display: 'inline-block' }} />
+                            CodeChef
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <ResponsiveContainer width="100%" height={340}>
+                      <LineChart data={chartData}>
+                        <defs>
+                          <linearGradient id="cfGrad" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0%" stopColor="#6c5ce7" />
+                            <stop offset="100%" stopColor="#a78bfa" />
+                          </linearGradient>
+                          <linearGradient id="lcGrad" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0%" stopColor="#e09000" />
+                            <stop offset="100%" stopColor="#f0c060" />
+                          </linearGradient>
+                          <linearGradient id="ccGrad" x1="0" y1="0" x2="1" y2="0">
+                            <stop offset="0%" stopColor="#0891b2" />
+                            <stop offset="100%" stopColor="#22d3ee" />
+                          </linearGradient>
+                        </defs>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(124,92,252,0.08)" />
+                        <XAxis
+                          dataKey="name"
+                          tick={{ fill: '#5a6a85', fontSize: 11 }}
+                          interval={Math.max(0, Math.ceil(chartData.length / 8) - 1)}
+                          axisLine={{ stroke: 'rgba(124,92,252,0.1)' }}
+                          tickLine={false}
+                        />
+                        <YAxis
+                          tick={{ fill: '#5a6a85', fontSize: 11 }}
+                          domain={['auto', 'auto']}
+                          axisLine={{ stroke: 'rgba(124,92,252,0.1)' }}
+                          tickLine={false}
+                        />
                         <Tooltip
+                          labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullDate || _label}
                           contentStyle={{
                             background: 'rgba(15, 20, 45, 0.95)',
                             border: '1px solid rgba(124,92,252,0.2)',
-                            borderRadius: '10px',
+                            borderRadius: '12px',
                             color: '#eef2ff',
                             fontSize: '0.82rem',
+                            boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
+                            backdropFilter: 'blur(12px)',
                           }}
                         />
-                      </PieChart>
+                        <Legend />
+                        {visibleGraphs.codeforces && (
+                          <Line
+                            type="monotone"
+                            dataKey="codeforces"
+                            name="Codeforces"
+                            stroke="url(#cfGrad)"
+                            strokeWidth={2.5}
+                            dot={ratedCountByPlatform.codeforces <= 1 ? { r: 4, fill: '#a78bfa' } : false}
+                            connectNulls={false}
+                            activeDot={{ r: 5, fill: '#a78bfa', stroke: '#6c5ce7', strokeWidth: 2 }}
+                          />
+                        )}
+                        {visibleGraphs.leetcode && (
+                          <Line
+                            type="monotone"
+                            dataKey="leetcode"
+                            name="LeetCode"
+                            stroke="url(#lcGrad)"
+                            strokeWidth={2.5}
+                            dot={ratedCountByPlatform.leetcode <= 1 ? { r: 4, fill: '#f0c060' } : false}
+                            connectNulls={false}
+                            activeDot={{ r: 5, fill: '#f0c060', stroke: '#e09000', strokeWidth: 2 }}
+                          />
+                        )}
+                        {visibleGraphs.codechef && (
+                          <Line
+                            type="monotone"
+                            dataKey="codechef"
+                            name="CodeChef"
+                            stroke="url(#ccGrad)"
+                            strokeWidth={2.5}
+                            dot={ratedCountByPlatform.codechef <= 1 ? { r: 4, fill: '#22d3ee' } : false}
+                            connectNulls={false}
+                            activeDot={{ r: 5, fill: '#22d3ee', stroke: '#0891b2', strokeWidth: 2 }}
+                          />
+                        )}
+                      </LineChart>
                     </ResponsiveContainer>
-                    <div style={{
-                      position: 'absolute',
-                      top: '50%',
-                      left: '50%',
-                      transform: 'translate(-50%, -50%)',
-                      textAlign: 'center',
-                    }}>
-                      <div style={{ fontFamily: "'Outfit', sans-serif", fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                        {totalContests}
+                  </Card>
+                ) : (
+                  <Card style={{ marginBottom: 'var(--space-xl)' }}>
+                    <h2 className="card-title" style={{ marginBottom: '8px' }}>Multi-Platform Rating History</h2>
+                    <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: 0 }}>
+                      Your recorded contests are currently unrated; rating trends will appear after a rated contest.
+                    </p>
+                  </Card>
+                )}
+
+                <div className="submissions-grid">
+                  {recentContests.length > 0 && (
+                    <Card>
+                      <div className="card-header">
+                        <h2 className="card-title">Recent Contests</h2>
                       </div>
-                      <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                        Total
+                      <div className="table-wrapper" style={{ border: 'none', background: 'transparent' }}>
+                        <table>
+                          <thead>
+                            <tr>
+                              <th>Platform</th>
+                              <th>Contest</th>
+                              <th>Date</th>
+                              <th>Rank</th>
+                              <th>Rating</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {recentContests.map((h, i) => (
+                              <tr key={`${h.platform}-${h.contestId || i}`}>
+                                <td>
+                                  <PlatformBadge platform={h.platform} showDot={false} />
+                                </td>
+                                <td
+                                  title={h.contestName}
+                                  style={{
+                                    maxWidth: '200px',
+                                    overflow: 'hidden',
+                                    textOverflow: 'ellipsis',
+                                    whiteSpace: 'nowrap',
+                                    fontWeight: 500,
+                                  }}
+                                >
+                                  {h.contestName}
+                                </td>
+                                <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                  {new Date(h.timestamp).toLocaleDateString('en-US', {
+                                    month: 'short',
+                                    day: 'numeric',
+                                    year: 'numeric',
+                                  })}
+                                </td>
+                                <td style={{ fontWeight: 600 }}>
+                                  {h.rank !== null && h.rank > 0 ? `#${h.rank.toLocaleString()}` : '—'}
+                                </td>
+                                <td>
+                                  <span className={`rating-value ${h.platform}`}>
+                                    {h.rating !== null ? h.rating.toLocaleString() : '—'}
+                                  </span>
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
                       </div>
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: '16px', marginTop: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
-                    {contestsPerPlatform.map(d => {
-                      const pc = PLATFORM_COLORS[d.platform] || {};
-                      return (
-                        <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
-                          <span style={{ width: 10, height: 10, borderRadius: '50%', background: pc.main, display: 'inline-block' }} />
-                          <span style={{ color: 'var(--text-secondary)' }}>{d.name}</span>
-                          <span style={{ fontWeight: 700, color: pc.main }}>{d.value}</span>
+                    </Card>
+                  )}
+
+                  {contestsPerPlatform.length > 0 && (
+                    <Card style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
+                      <h2 className="card-title" style={{ marginBottom: '16px', alignSelf: 'flex-start' }}>
+                        Contests Breakdown
+                      </h2>
+                      <div style={{ position: 'relative', width: '220px', height: '220px' }}>
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie
+                              data={contestsPerPlatform}
+                              cx="50%"
+                              cy="50%"
+                              innerRadius={60}
+                              outerRadius={95}
+                              paddingAngle={4}
+                              dataKey="value"
+                              stroke="none"
+                            >
+                              {contestsPerPlatform.map((entry, index) => (
+                                <Cell
+                                  key={entry.name}
+                                  fill={PLATFORM_COLORS[entry.platform]?.main || DONUT_COLORS[index % DONUT_COLORS.length]}
+                                />
+                              ))}
+                            </Pie>
+                            <Tooltip
+                              contentStyle={{
+                                background: 'rgba(15, 20, 45, 0.95)',
+                                border: '1px solid rgba(124,92,252,0.2)',
+                                borderRadius: '10px',
+                                color: '#eef2ff',
+                                fontSize: '0.82rem',
+                              }}
+                            />
+                          </PieChart>
+                        </ResponsiveContainer>
+                        <div style={{
+                          position: 'absolute',
+                          top: '50%',
+                          left: '50%',
+                          transform: 'translate(-50%, -50%)',
+                          textAlign: 'center',
+                        }}>
+                          <div style={{ fontFamily: "'Outfit', sans-serif", fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)' }}>
+                            {totalContests}
+                          </div>
+                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                            Total
+                          </div>
                         </div>
-                      );
-                    })}
-                  </div>
+                      </div>
+                      <div style={{ display: 'flex', gap: '16px', marginTop: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                        {contestsPerPlatform.map((d) => {
+                          const pc = PLATFORM_COLORS[d.platform] || {};
+                          return (
+                            <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
+                              <span style={{ width: 10, height: 10, borderRadius: '50%', background: pc.main, display: 'inline-block' }} />
+                              <span style={{ color: 'var(--text-secondary)' }}>{d.name}</span>
+                              <span style={{ fontWeight: 700, color: pc.main }}>{d.value}</span>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </Card>
+                  )}
                 </div>
-              )}
-            </div>
+              </>
+            )}
           </>
         )}
       </div>

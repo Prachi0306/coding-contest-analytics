@@ -225,9 +225,244 @@ class AuthService {
       throw AppError.unauthorized('Current password is incorrect');
     }
 
-    await userRepository.updatePassword(userId, newPassword);
+    const updatedUser = await userRepository.updatePassword(userId, newPassword);
 
     logger.info(`Password changed for user: ${user.username}`);
+
+    const tokenSource = updatedUser || {
+      _id: user._id,
+      email: user.email,
+      username: user.username,
+      tokenVersion: (user.tokenVersion || 0) + 1,
+    };
+    return { tokens: generateAuthTokens(tokenSource) };
+  }
+
+  async forgotPassword(email) {
+    const crypto = require('crypto');
+    const emailService = require('./email.service');
+    const User = require('../models/User');
+
+    const GENERIC_MESSAGE =
+      'If an account with that email exists, a password reset link has been sent.';
+    const startedAt = Date.now();
+    // Bounded minimum response floor + small jitter reduces trivial missing-vs-valid latency oracle
+    // without resorting to unreliable fire-and-forget email dispatch.
+    const minDurationMs =
+      process.env.NODE_ENV === 'test'
+        ? 0
+        : 220 + crypto.randomInt(0, 61);
+    const waitRemainingDelay = async () => {
+      const remaining = minDurationMs - (Date.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+    };
+
+    const normalizedEmail = typeof email === 'string' ? email.trim().toLowerCase() : '';
+    if (!normalizedEmail) {
+      await waitRemainingDelay();
+      return { message: GENERIC_MESSAGE };
+    }
+
+    const now = new Date();
+    const cooldownCutoff = new Date(now.getTime() - 60 * 1000);
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    const hashedToken = crypto.createHash('sha256').update(rawToken).digest('hex');
+    const tokenExpiry = new Date(now.getTime() + 15 * 60 * 1000);
+
+    // Atomically check account eligibility + 60s cooldown and reserve new reset token in one write lock
+    const reservedUser = await User.findOneAndUpdate(
+      {
+        email: normalizedEmail,
+        isActive: true,
+        isVerified: true,
+        $or: [
+          { lastPasswordResetRequest: null },
+          { lastPasswordResetRequest: { $exists: false } },
+          { lastPasswordResetRequest: { $lte: cooldownCutoff } },
+        ],
+      },
+      {
+        $set: {
+          resetPasswordToken: hashedToken,
+          resetPasswordExpiresAt: tokenExpiry,
+          resetPasswordAttempts: 0,
+          lastPasswordResetRequest: now,
+        },
+      },
+      { new: true }
+    );
+
+    if (!reservedUser) {
+      await waitRemainingDelay();
+      return { message: GENERIC_MESSAGE };
+    }
+
+    try {
+      await emailService.sendPasswordResetEmail(reservedUser.email, rawToken);
+    } catch (err) {
+      await User.updateOne(
+        { _id: reservedUser._id, resetPasswordToken: hashedToken },
+        {
+          $unset: {
+            resetPasswordToken: 1,
+            resetPasswordExpiresAt: 1,
+          },
+          $set: {
+            resetPasswordAttempts: 0,
+          },
+        }
+      ).catch(() => {});
+
+      logger.error(
+        `Password reset email delivery failed for user ${reservedUser._id}: ${err.message}`
+      );
+    }
+
+    await waitRemainingDelay();
+    return { message: GENERIC_MESSAGE };
+  }
+
+  async resetPassword({ email, token, newPassword }) {
+    const crypto = require('crypto');
+    const User = require('../models/User');
+
+    const normalizedEmail =
+      typeof email === 'string' && email.trim() ? email.trim().toLowerCase() : null;
+    const trimmedToken = typeof token === 'string' ? token.trim() : '';
+
+    if (!trimmedToken) {
+      throw AppError.badRequest('Invalid or expired password reset token.');
+    }
+
+    const submittedTokenHash = crypto
+      .createHash('sha256')
+      .update(trimmedToken)
+      .digest('hex');
+    const now = new Date();
+
+    const claimFilter = {
+      resetPasswordToken: submittedTokenHash,
+      resetPasswordExpiresAt: { $gt: now },
+      resetPasswordAttempts: { $lt: 5 },
+      isActive: true,
+    };
+    if (normalizedEmail) {
+      claimFilter.email = normalizedEmail;
+    }
+
+    // Atomically consume single-use reset token so concurrent requests cannot replay it
+    const claimedUser = await User.findOneAndUpdate(
+      claimFilter,
+      {
+        $unset: {
+          resetPasswordToken: 1,
+          resetPasswordExpiresAt: 1,
+        },
+        $set: {
+          resetPasswordAttempts: 0,
+        },
+      },
+      { new: false }
+    ).select('+password +resetPasswordToken +resetPasswordExpiresAt +resetPasswordAttempts');
+
+    if (claimedUser) {
+      const storedHashBuf = Buffer.from(String(claimedUser.resetPasswordToken || ''), 'hex');
+      const submittedHashBuf = Buffer.from(submittedTokenHash, 'hex');
+      const validHashMatch =
+        storedHashBuf.length === submittedHashBuf.length &&
+        crypto.timingSafeEqual(storedHashBuf, submittedHashBuf);
+
+      if (!validHashMatch) {
+        throw AppError.badRequest('Invalid or expired password reset token.');
+      }
+
+      claimedUser.password = newPassword;
+      // Save invokes User pre-save hook: bcrypt(12), tokenVersion += 1, passwordChangedAt = now
+      await claimedUser.save();
+
+      logger.info(`Password reset completed for user ${claimedUser._id}`);
+
+      return {
+        message: 'Password reset successfully. Please sign in with your new password.',
+      };
+    }
+
+    // Token claim did not succeed: handle attempt tracking, expiry, or invalid token
+    if (normalizedEmail) {
+      const candidate = await User.findOneAndUpdate(
+        {
+          email: normalizedEmail,
+          resetPasswordToken: { $exists: true },
+        },
+        { $inc: { resetPasswordAttempts: 1 } },
+        { new: true }
+      ).select('+resetPasswordToken +resetPasswordExpiresAt +resetPasswordAttempts');
+
+      if (candidate) {
+        if ((candidate.resetPasswordAttempts || 0) >= 5) {
+          await User.updateOne(
+            {
+              _id: candidate._id,
+              resetPasswordToken: candidate.resetPasswordToken,
+            },
+            { $unset: { resetPasswordToken: 1, resetPasswordExpiresAt: 1 } }
+          );
+          throw AppError.tooManyRequests(
+            'Too many failed reset attempts. Please request a new password reset link.'
+          );
+        }
+
+        if (candidate.resetPasswordExpiresAt && candidate.resetPasswordExpiresAt <= now) {
+          await User.updateOne(
+            {
+              _id: candidate._id,
+              resetPasswordToken: candidate.resetPasswordToken,
+              resetPasswordExpiresAt: { $lte: now },
+            },
+            {
+              $unset: { resetPasswordToken: 1, resetPasswordExpiresAt: 1 },
+              $set: { resetPasswordAttempts: 0 },
+            }
+          );
+          throw AppError.badRequest('Password reset link has expired. Please request a new one.');
+        }
+      }
+    } else {
+      const exhaustedMatch = await User.findOneAndUpdate(
+        {
+          resetPasswordToken: submittedTokenHash,
+          resetPasswordAttempts: { $gte: 5 },
+        },
+        {
+          $unset: { resetPasswordToken: 1, resetPasswordExpiresAt: 1 },
+        },
+        { new: true }
+      );
+      if (exhaustedMatch) {
+        throw AppError.tooManyRequests(
+          'Too many failed reset attempts. Please request a new password reset link.'
+        );
+      }
+
+      const expiredMatch = await User.findOneAndUpdate(
+        {
+          resetPasswordToken: submittedTokenHash,
+          resetPasswordExpiresAt: { $lte: now },
+        },
+        {
+          $unset: { resetPasswordToken: 1, resetPasswordExpiresAt: 1 },
+          $set: { resetPasswordAttempts: 0 },
+        },
+        { new: true }
+      );
+      if (expiredMatch) {
+        throw AppError.badRequest('Password reset link has expired. Please request a new one.');
+      }
+    }
+
+    throw AppError.badRequest('Invalid or expired password reset token.');
   }
 
 

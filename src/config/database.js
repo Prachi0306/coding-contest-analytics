@@ -8,6 +8,7 @@ const connectDB = async () => {
     const conn = await mongoose.connect(config.mongodbUri, {
       serverSelectionTimeoutMS: 5000,
       socketTimeoutMS: 45000,
+      autoIndex: process.env.MONGOOSE_AUTO_INDEX === 'true' || config.env !== 'production',
     });
 
     logger.info(`MongoDB connected: ${conn.connection.host}:${conn.connection.port}/${conn.connection.name}`);

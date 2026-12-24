@@ -33,6 +33,7 @@ router.get(
 
 router.get(
   '/',
+  optionalAuth,
   validate(contestSchemas.listQuery, 'query'),
   cacheMiddleware(300),
   contestController.getContests

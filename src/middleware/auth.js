@@ -5,6 +5,23 @@ const asyncHandler = require('../utils/asyncHandler');
 const logger = require('../utils/logger');
 
 
+const _isTokenInvalidatedByPasswordChange = (decoded, user) => {
+  const currentVersion = typeof user.tokenVersion === 'number' ? user.tokenVersion : 0;
+  if (decoded.tokenVersion !== undefined && decoded.tokenVersion !== currentVersion) {
+    return true;
+  }
+  if (
+    decoded.tokenVersion === undefined &&
+    user.passwordChangedAt &&
+    decoded.iat &&
+    decoded.iat * 1000 < new Date(user.passwordChangedAt).getTime()
+  ) {
+    return true;
+  }
+  return false;
+};
+
+
 const authenticate = asyncHandler(async (req, res, next) => {
   const authHeader = req.headers.authorization;
 
@@ -38,10 +55,17 @@ const authenticate = asyncHandler(async (req, res, next) => {
     throw AppError.forbidden('This account has been deactivated. Please contact support.');
   }
 
+  if (_isTokenInvalidatedByPasswordChange(decoded, user)) {
+    throw AppError.unauthorized('Session expired due to password change. Please log in again.');
+  }
+
   req.user = {
     id: user._id.toString(),
     email: user.email,
     username: user.username,
+    platformHandles: typeof user.getResolvedHandles === 'function'
+      ? user.getResolvedHandles()
+      : (user.platformHandles || user.handles || {}),
   };
 
   next();
@@ -65,11 +89,14 @@ const optionalAuth = asyncHandler(async (req, res, next) => {
     const decoded = verifyToken(token);
     const user = await userRepository.findById(decoded.id);
 
-    if (user && user.isActive) {
+    if (user && user.isActive && !_isTokenInvalidatedByPasswordChange(decoded, user)) {
       req.user = {
         id: user._id.toString(),
         email: user.email,
         username: user.username,
+        platformHandles: typeof user.getResolvedHandles === 'function'
+          ? user.getResolvedHandles()
+          : (user.platformHandles || user.handles || {}),
       };
     }
   } catch (error) {
