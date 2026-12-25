@@ -54,6 +54,7 @@ const recommendationsQuerySchema = Joi.object({
   minRating: Joi.number().integer().min(0).max(5000).optional().label('minRating'),
   maxRating: Joi.number().integer().min(0).max(5000).optional().label('maxRating'),
   search: Joi.string().trim().max(120).allow('').default('').label('search'),
+  contestId: objectId.optional().label('contestId'),
   sortBy: Joi.string()
     .trim()
     .valid('priority', 'difficulty_asc', 'difficulty_desc', 'recent')

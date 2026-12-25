@@ -593,6 +593,7 @@ class UpsolvingService {
     const minRating = Number.isFinite(Number(options.minRating)) ? Number(options.minRating) : null;
     const maxRating = Number.isFinite(Number(options.maxRating)) ? Number(options.maxRating) : null;
     const search = typeof options.search === 'string' ? options.search.trim().toLowerCase() : '';
+    const contestIdFilter = options.contestId ? String(options.contestId).trim() : '';
     const sortBy = typeof options.sortBy === 'string' ? options.sortBy.trim() : 'priority';
     const pageNum = Math.max(1, parseInt(options.page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 20));
@@ -639,7 +640,23 @@ class UpsolvingService {
       };
     }
 
-    const contestQueryFilter = { _id: { $in: contestIdList } };
+    const filteredContestIds = contestIdFilter
+      ? contestIdList.filter((id) => String(id) === contestIdFilter)
+      : contestIdList;
+
+    if (filteredContestIds.length === 0) {
+      return {
+        recommendations: [],
+        total: 0,
+        page: pageNum,
+        limit: limitNum,
+        totalPages: 1,
+        hasPrevPage: false,
+        hasNextPage: false,
+      };
+    }
+
+    const contestQueryFilter = { _id: { $in: filteredContestIds } };
     if (platform && platform !== 'all') {
       contestQueryFilter.platform = platform;
     }
@@ -1088,13 +1105,17 @@ class UpsolvingService {
       const idxStr = String(p.index).trim();
       if (!idxStr) continue;
 
-      let problemUrl = '';
-      if (plat === 'codeforces') {
-        problemUrl = `https://codeforces.com/contest/${encodeURIComponent(String(externalContestId))}/problem/${encodeURIComponent(idxStr)}`;
-      } else if (plat === 'codechef') {
-        problemUrl = `https://www.codechef.com/${encodeURIComponent(String(externalContestId))}/problems/${encodeURIComponent(idxStr)}`;
-      } else if (plat === 'leetcode' && typeof p.slug === 'string' && p.slug.trim()) {
-        problemUrl = `https://leetcode.com/problems/${encodeURIComponent(p.slug.trim())}/`;
+      let problemUrl = typeof p.url === 'string' && /^https?:\/\//i.test(p.url.trim())
+        ? p.url.trim()
+        : '';
+      if (!problemUrl) {
+        if (plat === 'codeforces') {
+          problemUrl = `https://codeforces.com/contest/${encodeURIComponent(String(externalContestId))}/problem/${encodeURIComponent(idxStr)}`;
+        } else if (plat === 'codechef') {
+          problemUrl = `https://www.codechef.com/${encodeURIComponent(String(externalContestId))}/problems/${encodeURIComponent(idxStr)}`;
+        } else if (plat === 'leetcode' && typeof p.slug === 'string' && p.slug.trim()) {
+          problemUrl = `https://leetcode.com/problems/${encodeURIComponent(p.slug.trim())}/`;
+        }
       }
 
       dedupedOps.set(`${plat}:${idxStr}`, {

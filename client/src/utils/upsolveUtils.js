@@ -66,12 +66,23 @@ export function resolveProblemUrl(problem, contest) {
   return '';
 }
 
-export function mergeTrackedContests(fetchedContests = [], syncedContestDoc = null) {
+export function mergeTrackedContests(fetchedContests = [], syncedContestDoc = null, extraContests = []) {
   const list = Array.isArray(fetchedContests) ? [...fetchedContests] : [];
+  const seen = new Set(list.filter((c) => c && c._id).map((c) => String(c._id)));
+
+  if (Array.isArray(extraContests)) {
+    for (const c of extraContests) {
+      if (c && c._id && !seen.has(String(c._id))) {
+        seen.add(String(c._id));
+        list.push(c);
+      }
+    }
+  }
+
   if (
     syncedContestDoc &&
     syncedContestDoc._id &&
-    !list.some((c) => String(c._id) === String(syncedContestDoc._id))
+    !seen.has(String(syncedContestDoc._id))
   ) {
     list.unshift(syncedContestDoc);
   }

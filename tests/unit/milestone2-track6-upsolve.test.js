@@ -796,6 +796,193 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       expect(cardText).not.toContain('Total Attempts');
       h.unmount();
     });
+
+    it('UpsolvePage filters queue on CF -> LeetCode -> CodeChef switch, prevents stale overwrite during mid-sync switch, and updates counts on Sync and Mark Solved/Unsolved', async () => {
+      const cfContest = { _id: 'cf_1', contestId: '2050', name: 'CF 2050', platform: 'codeforces', startTime: '2026-10-01T10:00:00Z', duration: 7200 };
+      const lcContest = { _id: 'lc_1', contestId: 'weekly-contest-420', name: 'Weekly Contest 420', platform: 'leetcode', startTime: '2026-10-08T02:30:00Z', duration: 5400 };
+      const ccContest = { _id: 'cc_1', contestId: 'START270', name: 'Starters 270', platform: 'codechef', startTime: '2026-10-14T14:30:00Z', duration: 7200 };
+
+      let solveState = 'unattempted';
+      let statsState = { totalContests: 1, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 1 };
+
+      const getRecMock = jest.fn(async (params) => {
+        if (params.platform === 'leetcode') {
+          return { data: { recommendations: [], total: 0, page: 1, limit: 10, totalPages: 1, hasNextPage: false } };
+        }
+        if (params.platform === 'codechef') {
+          return {
+            data: {
+              recommendations: solveState === 'unsolved'
+                ? [{ contestId: ccContest._id, externalContestId: 'START270', platform: 'codechef', contestName: 'Starters 270', problemId: 'TWOCOUPONS', index: 'TWOCOUPONS', name: 'Two Coupons', status: 'unsolved' }]
+                : [],
+              total: solveState === 'unsolved' ? 1 : 0,
+              page: 1,
+              limit: 10,
+              totalPages: 1,
+              hasNextPage: false,
+            },
+          };
+        }
+        return {
+          data: {
+            recommendations: [{ contestId: cfContest._id, externalContestId: '2050', platform: 'codeforces', contestName: 'CF 2050', problemId: 'B', index: 'B', name: 'CF Queue Item', status: 'unsolved' }],
+            total: 1,
+            page: 1,
+            limit: 10,
+            totalPages: 1,
+            hasNextPage: false,
+          },
+        };
+      });
+
+      const getListMock = jest.fn(async (cid) => {
+        if (cid === ccContest._id) {
+          return {
+            data: {
+              available: true,
+              submissionHistoryAvailable: false,
+              submissionHistoryReason: 'CodeChef history unavailable',
+              contest: ccContest,
+              totalProblems: 1,
+              totalAttempts: 0,
+              solvedDuringContest: [],
+              upsolvedAfter: solveState === 'solved' ? [{ problemId: 'TWOCOUPONS', index: 'TWOCOUPONS', name: 'Two Coupons', status: 'upsolved' }] : [],
+              unsolved: solveState === 'unsolved' ? [{ problemId: 'TWOCOUPONS', index: 'TWOCOUPONS', name: 'Two Coupons', status: 'unsolved' }] : [],
+              unattempted: [],
+              unknownStatus: solveState === 'unattempted' ? [{ problemId: 'TWOCOUPONS', index: 'TWOCOUPONS', name: 'Two Coupons', status: 'unknown' }] : [],
+            },
+          };
+        }
+        return {
+          data: {
+            available: true,
+            submissionHistoryAvailable: true,
+            contest: cfContest,
+            totalProblems: 1,
+            totalAttempts: 1,
+            solvedDuringContest: [],
+            upsolvedAfter: [],
+            unsolved: [{ problemId: 'B', index: 'B', name: 'CF Analysis Item', status: 'unsolved' }],
+            unattempted: [],
+            unknownStatus: [],
+          },
+        };
+      });
+
+      let resolveDeferredSync;
+      let useDeferredSync = false;
+      const syncMock = jest.fn((extId, plat) => {
+        if (useDeferredSync) {
+          return new Promise((res) => { resolveDeferredSync = res; });
+        }
+        const syncedDoc = plat === 'codechef' ? ccContest : lcContest;
+        return Promise.resolve({
+          data: {
+            success: true,
+            problemsAdded: 1,
+            contestId: syncedDoc._id,
+            contest: syncedDoc,
+            submissionHistoryAvailable: false,
+            submissionSyncWarning: `${plat} history unavailable`,
+          },
+        });
+      });
+
+      const updateMock = jest.fn(async (_cid, _pid, body) => {
+        solveState = body.status === 'solved' ? 'solved' : 'unsolved';
+        statsState = body.status === 'solved'
+          ? { totalContests: 2, totalSolvedDuringContest: 0, totalUpsolved: 1, totalUnsolved: 1 }
+          : { totalContests: 2, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 2 };
+        return { data: { submission: { verdict: body.status === 'solved' ? 'OK' : 'MANUAL_UNSOLVED' } } };
+      });
+
+      const h = mountUpsolvePage({
+        getContestsImpl: jest.fn(async () => ({ data: { contests: [cfContest] } })),
+        getStatsImpl: jest.fn(async () => ({ data: statsState })),
+        getUpsolveListImpl: getListMock,
+        getRecommendationsImpl: getRecMock,
+        syncContestImpl: syncMock,
+        updateSolveStatusImpl: updateMock,
+        getPublicContestsImpl: jest.fn(async ({ platform }) => ({
+          data: {
+            contests: platform === 'codechef'
+              ? [{ contestId: 'START270', name: 'Starters 270', startTime: '2026-10-14T14:30:00Z', duration: 7200 }]
+              : platform === 'leetcode'
+                ? [{ contestId: 'weekly-contest-420', name: 'Weekly Contest 420', startTime: '2026-10-08T02:30:00Z', duration: 5400 }]
+                : [],
+          },
+        })),
+      });
+      await h.flushMicrotasks();
+
+      // Initially global queue ('all') + CF contest loaded
+      expect(getRecMock).toHaveBeenCalledWith(expect.objectContaining({ platform: 'all' }));
+      expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('CF Analysis Item');
+
+      // Switch to LeetCode -> queue switches to leetcode, stale CF analysis cleared!
+      h.findAll((n) => n.id === 'upsolve-platform-select')[0].onChange('leetcode');
+      await h.flushMicrotasks();
+      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ platform: 'leetcode', page: 1 }));
+      expect(h.getStateSnapshot().selectedContest).toBeNull();
+      expect(h.getStateSnapshot().upsolveData).toBeNull();
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).not.toContain('CF Queue Item');
+
+      // Trigger a slow LeetCode sync, then switch to CodeChef mid-sync -> resolves without hijacking CodeChef selection
+      useDeferredSync = true;
+      h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('weekly-contest-420');
+      await h.flushMicrotasks();
+      const pendingSyncPromise = h.findAll((n) => n.id === 'upsolve-sync-btn')[0].onClick();
+      await h.flushMicrotasks();
+
+      h.findAll((n) => n.id === 'upsolve-platform-select')[0].onChange('codechef');
+      await h.flushMicrotasks();
+      resolveDeferredSync({
+        data: {
+          success: true,
+          problemsAdded: 1,
+          contestId: lcContest._id,
+          contest: lcContest,
+          submissionHistoryAvailable: false,
+          submissionSyncWarning: 'LeetCode history unavailable',
+        },
+      });
+      await pendingSyncPromise;
+      await h.flushMicrotasks();
+      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ platform: 'codechef', page: 1 }));
+      expect(h.getStateSnapshot().selectedContest).toBeNull();
+
+      // Now sync CodeChef START270 cleanly -> loads START270 problems and queues CodeChef!
+      useDeferredSync = false;
+      h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('START270');
+      await h.flushMicrotasks();
+      await h.findAll((n) => n.id === 'upsolve-sync-btn')[0].onClick();
+      await h.flushMicrotasks();
+
+      expect(syncMock).toHaveBeenLastCalledWith('START270', 'codechef');
+      expect(h.getStateSnapshot().selectedContest).toBe(ccContest._id);
+      expect(h.getStateSnapshot().contests.some((c) => c._id === lcContest._id)).toBe(true);
+      expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('Two Coupons');
+
+      // Mark Solved -> stats + contest summary update immediately
+      await h.findAll((n) => n['aria-label'] === 'Mark Solved for Two Coupons')[0].onClick();
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().stats.totalUpsolved).toBe(1);
+      expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('manually marked solved');
+
+      // Mark Unsolved -> moves to unsolved, updates stats & appears in CodeChef queue!
+      await h.findAll((n) => n['aria-label'] === 'Mark Unsolved for Two Coupons')[0].onClick();
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().stats.totalUnsolved).toBe(2);
+      expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('manually marked unsolved');
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Two Coupons');
+
+      // Clear queue filters restores global ('all') behavior
+      h.findAll((n) => n.children === 'Clear' && typeof n.onClick === 'function')[0].onClick();
+      await h.flushMicrotasks();
+      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ platform: 'all', page: 1 }));
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('CF Queue Item');
+      h.unmount();
+    });
   });
 
   describe('4. Staging Bug Fixes: CodeChef dates & operational errors across platforms', () => {
@@ -974,6 +1161,163 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
 
       expect(lcNotFoundRes.status).toBe(404);
       expect(lcNotFoundRes.body.success).toBe(false);
+    });
+
+    it('codechefService extracts START270 problems via child_contests, deduplicates divisions, and distinguishes genuine empty vs Cloudflare/upstream block', async () => {
+      jest.spyOn(axios, 'get').mockImplementation(async (url) => {
+        if (url.endsWith('/START270')) {
+          return {
+            data: {
+              status: 'success',
+              code: 'START270',
+              name: 'Starters 270(Rated till 5 Star)',
+              time: { start: 1798036200, end: 1798043400 },
+              is_a_parent_contest: true,
+              problems: [],
+              child_contests: {
+                div_1: { contest_code: 'START270A' },
+                div_2: { contest_code: 'START270B' },
+                div_3: { contest_code: 'START270C' },
+                div_4: { contest_code: 'START270D' },
+              },
+            },
+          };
+        }
+        if (url.endsWith('/START270A')) {
+          return {
+            data: {
+              status: 'success',
+              code: 'START270A',
+              problems: {
+                TWOCOUPONS: { code: 'TWOCOUPONS', name: 'Two Coupons (Unscored Div1)', category_name: 'unscored', problem_url: '/problems/TWOCOUPONS' },
+                PERMGRID: { code: 'PERMGRID', name: 'Permutation Grid', category_name: 'main', problem_url: '/problems/PERMGRID' },
+              },
+            },
+          };
+        }
+        if (url.endsWith('/START270B') || url.endsWith('/START270C')) {
+          return {
+            data: {
+              status: 'success',
+              code: url.split('/').pop(),
+              problems: {
+                TWOCOUPONS: { code: 'TWOCOUPONS', name: 'Two Coupons (Unscored)', category_name: 'unscored', problem_url: '/problems/TWOCOUPONS' },
+              },
+            },
+          };
+        }
+        if (url.endsWith('/START270D')) {
+          return {
+            data: {
+              status: 'success',
+              code: 'START270D',
+              problems: {
+                TWOCOUPONS: { code: 'TWOCOUPONS', name: 'Two Coupons', category_name: 'main', problem_url: '/problems/TWOCOUPONS' },
+                SHOOTSTREAK: { code: 'SHOOTSTREAK', name: 'Shooting Streak', category_name: 'main', problem_url: '/problems/SHOOTSTREAK' },
+              },
+            },
+          };
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      });
+
+      const start270 = await codechefService.getContestDetailsAndProblems('START270');
+      expect(start270.contest).toMatchObject({
+        platform: 'codechef',
+        contestId: 'START270',
+        duration: 7200,
+      });
+      expect(start270.problems).toHaveLength(3);
+      const coupons = start270.problems.find((p) => p.index === 'TWOCOUPONS');
+      expect(coupons).toMatchObject({
+        name: 'Two Coupons',
+        url: 'https://www.codechef.com/problems/TWOCOUPONS',
+      });
+
+      // Cloudflare HTML HTTP 200 payload -> 503 serviceUnavailable, NOT "not found" or "No problems found"
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: '<!DOCTYPE html><html><title>Just a moment...</title></html>',
+      });
+      await expect(codechefService.getContestDetailsAndProblems('START270')).rejects.toMatchObject({
+        statusCode: 503,
+        isOperational: true,
+      });
+
+      // Parent succeeds, all child contest fetches fail with 403 -> 503 serviceUnavailable
+      jest.spyOn(axios, 'get').mockImplementation(async (url) => {
+        if (url.endsWith('/START270')) {
+          return {
+            data: {
+              status: 'success',
+              code: 'START270',
+              time: { start: 1798036200, end: 1798043400 },
+              problems: [],
+              child_contests: { div_1: { contest_code: 'START270A' } },
+            },
+          };
+        }
+        throw Object.assign(new Error('Request failed with status code 403'), {
+          response: { status: 403 },
+        });
+      });
+      await expect(codechefService.getContestDetailsAndProblems('START270')).rejects.toMatchObject({
+        statusCode: 503,
+        isOperational: true,
+      });
+
+      // Genuine empty contest with no child problems -> 400 badRequest ('No problems found...')
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'EMPTY_CC',
+          time: { start: 1798036200, end: 1798043400 },
+          problems: [],
+        },
+      });
+      await expect(codechefService.getContestDetailsAndProblems('EMPTY_CC')).rejects.toMatchObject({
+        statusCode: 400,
+        message: 'No problems found for this CodeChef contest',
+      });
+    });
+
+    it('getUpsolveRecommendations supports contestId + platform scoping while preserving global queue', async () => {
+      const cfA = { _id: '507f1f77bcf86cd799439211', contestId: '2050', name: 'CF 2050', platform: 'codeforces', startTime: new Date('2026-10-10T10:00:00Z'), duration: 7200 };
+      const cfB = { _id: '507f1f77bcf86cd799439212', contestId: '2051', name: 'CF 2051', platform: 'codeforces', startTime: new Date('2026-10-11T10:00:00Z'), duration: 7200 };
+
+      jest.spyOn(Submission, 'find').mockReturnValue({
+        sort: () => ({
+          lean: async () => [
+            { contestId: cfA._id, externalSubmissionId: '1', problemId: 'A', handle: 'alice_cf', verdict: 'WRONG_ANSWER', isDuringContest: true, timestamp: new Date('2026-10-10T10:15:00Z') },
+            { contestId: cfB._id, externalSubmissionId: '2', problemId: 'B', handle: 'alice_cf', verdict: 'WRONG_ANSWER', isDuringContest: true, timestamp: new Date('2026-10-11T10:15:00Z') },
+          ],
+        }),
+      });
+      jest.spyOn(Contest, 'find').mockImplementation((filter) => {
+        const ids = (filter?._id?.$in || []).map(String);
+        const rows = [cfA, cfB].filter((c) => ids.includes(String(c._id)));
+        return { select: () => ({ lean: async () => rows }) };
+      });
+      jest.spyOn(Problem, 'find').mockImplementation((filter) => {
+        const ids = (filter?.contestId?.$in || []).map(String);
+        const all = [
+          { _id: 'pa', contestId: cfA._id, problemId: 'A', index: 'A', name: 'Only In 2050', platform: 'codeforces' },
+          { _id: 'pb', contestId: cfB._id, problemId: 'B', index: 'B', name: 'Only In 2051', platform: 'codeforces' },
+        ].filter((p) => ids.includes(String(p.contestId)));
+        return { sort: () => ({ lean: async () => all }) };
+      });
+
+      const scoped = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        contestId: cfB._id,
+      });
+      expect(scoped.total).toBe(1);
+      expect(scoped.recommendations[0].name).toBe('Only In 2051');
+
+      const global = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        platform: 'all',
+      });
+      expect(global.total).toBe(2);
     });
   });
 });

@@ -62,7 +62,9 @@ async function _requestWithRetry(url, attempt = 0) {
     }
 
     if (error.response?.status === 402 || error.response?.status === 429) {
-      throw new Error('CodeChef public API quota exceeded (Rate Limited). Please try syncing again in a few minutes.');
+      throw AppError.serviceUnavailable(
+        'CodeChef public API quota exceeded (Rate Limited). Please try syncing again in a few minutes.'
+      );
     }
 
     throw error;
@@ -462,13 +464,120 @@ function _extractCodeChefContestTiming(data, existingContest = null) {
   return { parsedStart, duration };
 }
 
+function _normalizeCodeChefProblemUrl(rawUrl) {
+  if (typeof rawUrl !== 'string') return '';
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (trimmed.startsWith('/')) return `https://www.codechef.com${trimmed}`;
+  return '';
+}
+
+function _extractProblemsFromPayload(rawProblems, contestCode) {
+  const map = new Map();
+  if (!rawProblems) return map;
+
+  const upsertEntry = (rawCode, details) => {
+    if (!details || typeof details !== 'object') return;
+    const code = String(details.code || details.problem_code || rawCode || '').trim();
+    if (!code) return;
+    const name = String(details.name || details.problem_name || code).trim() || code;
+    const url = _normalizeCodeChefProblemUrl(details.problem_url || details.url);
+    const category = String(details.category_name || '').toLowerCase();
+    const isMain = category === 'main';
+
+    const existing = map.get(code);
+    if (!existing || (!existing._isMain && isMain)) {
+      map.set(code, {
+        contestId: contestCode,
+        index: code,
+        name,
+        rating: null,
+        tags: [],
+        url,
+        _isMain: isMain,
+      });
+    }
+  };
+
+  if (Array.isArray(rawProblems)) {
+    for (const item of rawProblems) {
+      upsertEntry('', item);
+    }
+  } else if (typeof rawProblems === 'object') {
+    if (
+      (Array.isArray(rawProblems.problems) || (rawProblems.problems && typeof rawProblems.problems === 'object')) &&
+      !rawProblems.code &&
+      !rawProblems.problem_code &&
+      !rawProblems.name
+    ) {
+      return _extractProblemsFromPayload(rawProblems.problems, contestCode);
+    }
+    for (const [key, details] of Object.entries(rawProblems)) {
+      upsertEntry(key, details);
+    }
+  }
+
+  return map;
+}
+
+function _extractChildContestCodes(childContests, parentCode) {
+  if (!childContests) return [];
+  const entries = Array.isArray(childContests)
+    ? childContests
+    : (typeof childContests === 'object' ? Object.values(childContests) : []);
+
+  const seen = new Set();
+  const codes = [];
+  const normalizedParent = String(parentCode || '').trim().toUpperCase();
+
+  for (const entry of entries) {
+    let rawCode = '';
+    if (typeof entry === 'string') {
+      rawCode = entry;
+    } else if (entry && typeof entry === 'object') {
+      rawCode = entry.contest_code || entry.code || '';
+      if (!rawCode && typeof entry.contest_link === 'string') {
+        rawCode = entry.contest_link.replace(/^\/+|\/+$/g, '');
+      }
+    }
+    const code = String(rawCode).trim();
+    if (!code) continue;
+    if (code.toUpperCase() === normalizedParent) continue;
+    if (!seen.has(code)) {
+      seen.add(code);
+      codes.push(code);
+    }
+  }
+
+  return codes;
+}
+
+function _assertValidCodeChefJsonPayload(data) {
+  if (typeof data === 'string') {
+    throw AppError.serviceUnavailable(
+      'CodeChef contest API returned an unexpected non-JSON response (possibly rate limited or Cloudflare protected).'
+    );
+  }
+  if (!data || typeof data !== 'object') {
+    throw AppError.notFound('CodeChef contest not found');
+  }
+  if (data.status !== 'success' || !data.code) {
+    const msg = String(data.message || data.error || '').toLowerCase();
+    if (/rate|limit|cloudflare|busy|timeout|unavailable/.test(msg)) {
+      throw AppError.serviceUnavailable(
+        'CodeChef contest API is temporarily unavailable due to rate limiting or Cloudflare protection.'
+      );
+    }
+    throw AppError.notFound('CodeChef contest not found');
+  }
+}
+
 async function getContestDetailsAndProblems(contestId, options = {}) {
   const existingContest = options?.existingContest || null;
   try {
     const data = await _requestWithRetry(`https://www.codechef.com/api/contests/${encodeURIComponent(String(contestId))}`);
-    if (!data || data.status !== 'success' || !data.code) {
-      throw AppError.notFound('CodeChef contest not found');
-    }
+    _assertValidCodeChefJsonPayload(data);
 
     const timing = _extractCodeChefContestTiming(data, existingContest);
     if (!timing) {
@@ -485,32 +594,65 @@ async function getContestDetailsAndProblems(contestId, options = {}) {
       duration: timing.duration,
     };
 
-    const problems = [];
-    if (Array.isArray(data.problems)) {
-      for (const item of data.problems) {
-        if (!item) continue;
-        const code = String(item.code || item.problem_code || '').trim();
-        if (!code) continue;
-        problems.push({
-          contestId: data.code,
-          index: code,
-          name: item.name || item.problem_name || code,
-          rating: null,
-          tags: [],
-        });
-      }
-    } else if (data.problems && typeof data.problems === 'object') {
-      for (const [code, details] of Object.entries(data.problems)) {
-        if (!code || !details || typeof details !== 'object') continue;
-        problems.push({
-          contestId: data.code,
-          index: code,
-          name: details.name || code,
-          rating: null,
-          tags: [],
-        });
+    const problemMap = _extractProblemsFromPayload(data.problems, data.code);
+
+    // CodeChef parent Starters contests (e.g. START270) return problems: [] and list division
+    // sub-contests under child_contests (START270A..D) where actual problems reside.
+    if (problemMap.size === 0 && !options._skipChildLookup) {
+      const childCodes = _extractChildContestCodes(data.child_contests, data.code);
+      if (childCodes.length > 0) {
+        const childResults = await Promise.allSettled(
+          childCodes.map((childCode) =>
+            _requestWithRetry(
+              `https://www.codechef.com/api/contests/${encodeURIComponent(String(childCode))}`
+            )
+          )
+        );
+
+        let succeededChildren = 0;
+        let lastChildError = null;
+        for (const res of childResults) {
+          if (res.status !== 'fulfilled') {
+            lastChildError = res.reason;
+            continue;
+          }
+          const childData = res.value;
+          if (!childData || typeof childData !== 'object' || childData.status !== 'success') {
+            if (typeof childData === 'string') {
+              lastChildError = AppError.serviceUnavailable(
+                'CodeChef contest API is temporarily unavailable due to rate limiting or Cloudflare protection.'
+              );
+            }
+            continue;
+          }
+          succeededChildren += 1;
+          const childMap = _extractProblemsFromPayload(childData.problems, data.code);
+          for (const [code, prob] of childMap.entries()) {
+            const existing = problemMap.get(code);
+            if (!existing || (!existing._isMain && prob._isMain)) {
+              problemMap.set(code, prob);
+            }
+          }
+        }
+
+        if (problemMap.size === 0 && (succeededChildren === 0 || lastChildError)) {
+          if (lastChildError?.isOperational) {
+            throw lastChildError;
+          }
+          const childStatus = lastChildError?.statusCode || lastChildError?.response?.status;
+          if (childStatus === 402 || childStatus === 403 || childStatus === 429) {
+            throw AppError.serviceUnavailable(
+              'CodeChef contest API is temporarily unavailable due to rate limiting or Cloudflare protection.'
+            );
+          }
+          throw AppError.serviceUnavailable(
+            'Failed to fetch CodeChef division contest problems. Please try again later.'
+          );
+        }
       }
     }
+
+    const problems = Array.from(problemMap.values()).map(({ _isMain, ...rest }) => rest);
 
     if (problems.length === 0) {
       throw AppError.badRequest('No problems found for this CodeChef contest');

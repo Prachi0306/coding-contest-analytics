@@ -78,6 +78,11 @@ export default function UpsolvePage() {
   const initialSeqRef = useRef(0);
   const togglingInFlightRef = useRef(new Set());
   const syncingRef = useRef(false);
+  const syncSeqRef = useRef(0);
+  const platformEpochRef = useRef(0);
+  const selectedPlatformRef = useRef('codeforces');
+  const contestsRef = useRef([]);
+  const skipNextRecEffectRef = useRef(false);
   const selectedContestRef = useRef(null);
   const latestRecQueryRef = useRef({
     platform: 'all',
@@ -95,6 +100,8 @@ export default function UpsolvePage() {
     };
   }, []);
 
+  selectedPlatformRef.current = selectedPlatform;
+  contestsRef.current = contests;
   selectedContestRef.current = selectedContest;
   latestRecQueryRef.current = {
     platform: recPlatform,
@@ -158,6 +165,7 @@ export default function UpsolvePage() {
       });
     } catch (err) {
       if (!mountedRef.current || reqSeq !== recSeqRef.current) return;
+      setRecommendations([]);
       setRecError(err?.message || 'Failed to load upsolve recommendations.');
     } finally {
       if (mountedRef.current && reqSeq === recSeqRef.current) {
@@ -167,6 +175,10 @@ export default function UpsolvePage() {
   }, []);
 
   useEffect(() => {
+    if (skipNextRecEffectRef.current) {
+      skipNextRecEffectRef.current = false;
+      return;
+    }
     fetchRecommendations({
       platform: recPlatform,
       status: recStatus,
@@ -177,13 +189,46 @@ export default function UpsolvePage() {
     });
   }, [recPlatform, recStatus, recDifficulty, recSortBy, recAppliedSearch, recPage, fetchRecommendations]);
 
-  const handleSelectContest = useCallback(async (contestId) => {
+  const handleSelectContest = useCallback(async (contestId, options = {}) => {
     if (!contestId) return;
+    const {
+      userInitiated = false,
+      contestPlatform = '',
+      preserveWhileLoading = false,
+    } = options;
     const reqSeq = ++listSeqRef.current;
+    const isSwitchingContest = String(selectedContestRef.current || '') !== String(contestId);
+
     setSelectedContest(contestId);
     selectedContestRef.current = contestId;
-    setLoadingProblems(true);
     setListError('');
+    if (!preserveWhileLoading) {
+      setLoadingProblems(true);
+      if (isSwitchingContest) {
+        setUpsolveData(null);
+      }
+    }
+
+    if (userInitiated && contestPlatform) {
+      const normalizedPlat = String(contestPlatform).trim().toLowerCase();
+      if (normalizedPlat) {
+        if (latestRecQueryRef.current.platform !== normalizedPlat || latestRecQueryRef.current.page !== 1) {
+          setRecPlatform(normalizedPlat);
+          setRecPage(1);
+        }
+        if (normalizedPlat !== selectedPlatformRef.current) {
+          platformEpochRef.current += 1;
+          selectedPlatformRef.current = normalizedPlat;
+          setSelectedPlatform(normalizedPlat);
+          setSelectedContestToSync('');
+          setSearchQuery('');
+          setSyncError('');
+          setPlatformContests([]);
+          fetchContestsForPlatform(normalizedPlat);
+        }
+      }
+    }
+
     try {
       const res = await upsolveAPI.getUpsolveList(contestId);
       if (!mountedRef.current || reqSeq !== listSeqRef.current) return;
@@ -197,7 +242,7 @@ export default function UpsolvePage() {
         setLoadingProblems(false);
       }
     }
-  }, []);
+  }, [fetchContestsForPlatform]);
 
   const fetchInitial = useCallback(async () => {
     const reqSeq = ++initialSeqRef.current;
@@ -236,23 +281,55 @@ export default function UpsolvePage() {
   }, [fetchInitial]);
 
   const handlePlatformChange = (newPlatform) => {
-    if (!newPlatform || newPlatform === selectedPlatform) return;
-    setSelectedPlatform(newPlatform);
+    if (!newPlatform || newPlatform === selectedPlatformRef.current) return;
+    const normalizedPlat = String(newPlatform).trim().toLowerCase();
+    platformEpochRef.current += 1;
+    listSeqRef.current += 1;
+    selectedPlatformRef.current = normalizedPlat;
+
+    setSelectedPlatform(normalizedPlat);
     setSelectedContestToSync('');
     setSearchQuery('');
     setSyncError('');
+    setListError('');
     setPlatformContests([]);
-    fetchContestsForPlatform(newPlatform);
+
+    // Sync Upsolve Queue filter to the newly selected platform so unrelated platform questions are not mixed in
+    setRecPlatform(normalizedPlat);
+    setRecPage(1);
+
+    const matchingContest = (contestsRef.current || []).find(
+      (c) => String(c.platform || '').toLowerCase() === normalizedPlat
+    );
+    if (matchingContest?._id) {
+      handleSelectContest(matchingContest._id);
+    } else {
+      selectedContestRef.current = null;
+      setSelectedContest(null);
+      setUpsolveData(null);
+      setLoadingProblems(false);
+    }
+
+    fetchContestsForPlatform(normalizedPlat);
   };
 
   const handleSyncContest = async () => {
     if (!selectedContestToSync || syncingRef.current || syncingContest) return;
     syncingRef.current = true;
+    const syncSeq = ++syncSeqRef.current;
+    const targetPlatform = String(selectedPlatformRef.current || 'codeforces').toLowerCase();
+    const targetExternalId = selectedContestToSync;
+    const capturedEpoch = platformEpochRef.current;
+
     setSyncingContest(true);
     setSyncError('');
+    if (upsolveData && String(upsolveData?.contest?.platform || '').toLowerCase() !== targetPlatform) {
+      setUpsolveData(null);
+    }
+
     try {
-      const syncRes = await upsolveAPI.syncContest(selectedContestToSync, selectedPlatform);
-      if (!mountedRef.current) return;
+      const syncRes = await upsolveAPI.syncContest(targetExternalId, targetPlatform);
+      if (!mountedRef.current || syncSeq !== syncSeqRef.current) return;
       const syncedContestId = syncRes?.data?.contestId;
       const syncedContestDoc = syncRes?.data?.contest;
       const syncWarning = syncRes?.data?.submissionSyncWarning;
@@ -261,35 +338,64 @@ export default function UpsolvePage() {
         upsolveAPI.getContests(),
         upsolveAPI.getStats(),
       ]);
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || syncSeq !== syncSeqRef.current) return;
 
-      const newContests = mergeTrackedContests(contestsRes?.data?.contests || [], syncedContestDoc);
+      const newContests = mergeTrackedContests(
+        contestsRes?.data?.contests || [],
+        syncedContestDoc,
+        contestsRef.current
+      );
       setContests(newContests);
+      contestsRef.current = newContests;
       setStats(statsRes?.data || null);
 
-      const nextTargetId = syncedContestId || (newContests.length > 0 ? newContests[0]._id : null);
-      if (nextTargetId) {
-        await handleSelectContest(nextTargetId);
-      }
-      await fetchRecommendations(latestRecQueryRef.current);
+      if (platformEpochRef.current === capturedEpoch) {
+        const nextTargetId =
+          syncedContestId ||
+          newContests.find((c) => String(c.platform || '').toLowerCase() === targetPlatform)?._id ||
+          (newContests.length > 0 ? newContests[0]._id : null);
 
-      if (!mountedRef.current) return;
-      setSelectedContestToSync('');
-      setSearchQuery('');
+        const recQueryChanged =
+          latestRecQueryRef.current.platform !== targetPlatform ||
+          latestRecQueryRef.current.page !== 1;
+        if (recQueryChanged) {
+          skipNextRecEffectRef.current = true;
+          setRecPlatform(targetPlatform);
+          setRecPage(1);
+        }
+        const targetRecQuery = {
+          ...latestRecQueryRef.current,
+          platform: targetPlatform,
+          page: 1,
+        };
+        latestRecQueryRef.current = targetRecQuery;
+
+        await Promise.all([
+          nextTargetId ? handleSelectContest(nextTargetId) : Promise.resolve(),
+          fetchRecommendations(targetRecQuery),
+        ]);
+
+        if (!mountedRef.current || syncSeq !== syncSeqRef.current) return;
+        setSelectedContestToSync('');
+        setSearchQuery('');
+      }
+
       if (syncWarning) {
         toast.info(syncWarning);
       } else {
         toast.success('Contest problems synced to your upsolve tracker.');
       }
     } catch (err) {
-      if (!mountedRef.current) return;
+      if (!mountedRef.current || syncSeq !== syncSeqRef.current) return;
       const msg = err?.message || 'Failed to sync contest problems';
       setSyncError(msg);
       toast.error(msg);
     } finally {
-      syncingRef.current = false;
-      if (mountedRef.current) {
-        setSyncingContest(false);
+      if (syncSeq === syncSeqRef.current) {
+        syncingRef.current = false;
+        if (mountedRef.current) {
+          setSyncingContest(false);
+        }
       }
     }
   };
@@ -317,16 +423,26 @@ export default function UpsolvePage() {
 
       const refreshes = [
         upsolveAPI.getStats(),
+        upsolveAPI.getContests(),
         fetchRecommendations(latestRecQueryRef.current),
       ];
       if (String(selectedContestRef.current) === String(targetContestId)) {
-        refreshes.push(handleSelectContest(targetContestId));
+        refreshes.push(handleSelectContest(targetContestId, { preserveWhileLoading: true }));
       }
 
-      const [statsRes] = await Promise.all(refreshes);
+      const [statsRes, contestsRes] = await Promise.all(refreshes);
       if (!mountedRef.current) return;
       if (statsRes?.data) {
         setStats(statsRes.data);
+      }
+      if (contestsRes?.data?.contests) {
+        const mergedContests = mergeTrackedContests(
+          contestsRes.data.contests,
+          null,
+          contestsRef.current
+        );
+        setContests(mergedContests);
+        contestsRef.current = mergedContests;
       }
       toast.success(`Marked problem ${problemId} as ${newStatus}.`);
     } catch (err) {
@@ -675,9 +791,14 @@ export default function UpsolvePage() {
                       icon="✨"
                       title="No matching upsolve recommendations"
                       description={
-                        recAppliedSearch || recDifficulty || recStatus !== 'all' || recPlatform !== 'all'
-                          ? 'Try adjusting your filters or search query.'
-                          : 'All problems with verified submission history are solved, or sync a past Codeforces contest above.'
+                        (recPlatform === 'leetcode' || recPlatform === 'codechef') &&
+                        !recAppliedSearch &&
+                        !recDifficulty &&
+                        recStatus === 'all'
+                          ? 'Automated submission history is unavailable for this platform. Problems you manually mark as unsolved will appear here.'
+                          : recAppliedSearch || recDifficulty || recStatus !== 'all' || recPlatform !== 'all'
+                            ? 'Try adjusting your filters or search query.'
+                            : 'All problems with verified submission history are solved, or sync a past Codeforces contest above.'
                       }
                     />
                   )
@@ -794,7 +915,7 @@ export default function UpsolvePage() {
                       key={c._id}
                       role="tab"
                       aria-selected={isSelected}
-                      onClick={() => handleSelectContest(c._id)}
+                      onClick={() => handleSelectContest(c._id, { userInitiated: true, contestPlatform: c.platform })}
                       variant={isSelected ? 'primary' : 'outline'}
                       size="sm"
                       style={{
