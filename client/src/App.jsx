@@ -1,6 +1,7 @@
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { lazy, Suspense, useEffect } from 'react';
 import useAuthStore from './store/authStore';
+import useThemeStore from './store/themeStore';
 import { ErrorBoundary, PageLoader, ToastProvider } from './components/ui';
 import Navbar from './components/Navbar';
 
@@ -105,10 +106,15 @@ function AppRoutes() {
 
 export default function App() {
   const checkAuth = useAuthStore(state => state.checkAuth);
-  
+  const initTheme = useThemeStore(state => state.initTheme);
+
   useEffect(() => {
     checkAuth();
   }, [checkAuth]);
+
+  useEffect(() => {
+    return initTheme();
+  }, [initTheme]);
 
   return (
     <ToastProvider>

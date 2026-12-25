@@ -1,19 +1,18 @@
 /* ─── Centralized Design Tokens ──────────────────────────────────────────────
-   Dark Developer-Telemetry Theme (single source of truth for colors, surfaces,
-   typography, spacing, borders, shadows, radii, and motion).
+   Semantic Light + Dark Developer-Analytics SaaS Theme
+   Single source of truth for backgrounds, surfaces, text contrast, borders,
+   accents, status colors, focus rings, charts, typography, spacing, and radii.
    ─────────────────────────────────────────────────────────────────────────── */
 
 :root {
-  color-scheme: dark;
-
   /* Typography */
   --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --font-display: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', Consolas, 'Liberation Mono', monospace;
 
-  --text-xs: 0.72rem;
-  --text-sm: 0.82rem;
-  --text-base: 0.9rem;
+  --text-xs: 0.75rem;
+  --text-sm: 0.8125rem;
+  --text-base: 0.875rem;
   --text-md: 1rem;
   --text-lg: 1.125rem;
   --text-xl: 1.35rem;
@@ -23,71 +22,6 @@
   --leading-tight: 1.15;
   --leading-snug: 1.35;
   --leading-normal: 1.6;
-
-  /* Backgrounds & Surfaces */
-  --bg-space: #070b1a;
-  --bg-deep: #0c1024;
-  --bg-surface: #0f142d;
-  --bg-surface-elevated: #141c3b;
-  --bg-card: rgba(15, 20, 45, 0.78);
-  --bg-card-solid: #0f142d;
-  --bg-card-hover: rgba(25, 32, 65, 0.88);
-  --bg-input: rgba(12, 16, 36, 0.85);
-  --bg-glass: rgba(10, 14, 35, 0.7);
-  --bg-glass-light: rgba(20, 28, 60, 0.55);
-
-  /* Text Hierarchy */
-  --text-primary: #eef2ff;
-  --text-secondary: #a0aec0;
-  --text-muted: #71829e;
-  --text-accent: #b4beff;
-
-  /* Brand & Semantic Colors */
-  --accent-primary: #7c5cfc;
-  --accent-primary-hover: #9b7fff;
-  --accent-gradient: linear-gradient(135deg, #6c5ce7, #8b5cf6, #a855f7);
-  --accent-gradient-warm: linear-gradient(135deg, #8b5cf6, #c084fc);
-  --accent-gradient-btn: linear-gradient(135deg, #7c5cfc, #a855f7, #c084fc);
-
-  --accent-green: #34d399;
-  --accent-red: #f87171;
-  --accent-yellow: #fbbf24;
-  --accent-gold: #f0b232;
-  --accent-cyan: #22d3ee;
-  --accent-orange: #fb923c;
-
-  --semantic-success-bg: rgba(52, 211, 153, 0.1);
-  --semantic-success-border: rgba(52, 211, 153, 0.26);
-  --semantic-danger-bg: rgba(248, 113, 113, 0.1);
-  --semantic-danger-border: rgba(248, 113, 113, 0.26);
-  --semantic-warning-bg: rgba(251, 191, 36, 0.1);
-  --semantic-warning-border: rgba(251, 191, 36, 0.26);
-  --semantic-info-bg: rgba(34, 211, 238, 0.1);
-  --semantic-info-border: rgba(34, 211, 238, 0.26);
-  --semantic-neutral-bg: rgba(148, 163, 184, 0.12);
-  --semantic-neutral-border: rgba(148, 163, 184, 0.24);
-
-  /* Platform Accent Tokens */
-  --color-codeforces: #6c5ce7;
-  --color-codeforces-text: #a78bfa;
-  --color-leetcode: #f0a030;
-  --color-codechef: #06b6d4;
-  --color-codechef-text: #22d3ee;
-
-  /* Borders & Focus */
-  --border-color: rgba(124, 92, 252, 0.15);
-  --border-glow: rgba(124, 92, 252, 0.4);
-  --border-subtle: rgba(255, 255, 255, 0.08);
-  --focus-ring-color: #a78bfa;
-  --focus-ring-shadow: 0 0 0 3px rgba(124, 92, 252, 0.28);
-
-  /* Shadows */
-  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
-  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.4);
-  --shadow-lg: 0 10px 50px rgba(0, 0, 0, 0.55);
-  --shadow-glow: 0 0 30px rgba(124, 92, 252, 0.2);
-  --shadow-glow-lg: 0 0 60px rgba(124, 92, 252, 0.15);
-  --shadow-card: 0 4px 30px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
 
   /* Transitions */
   --transition-fast: 150ms ease;
@@ -112,9 +46,243 @@
 
   /* Layout & Layers */
   --container-max: 1200px;
-  --navbar-height: 68px;
+  --navbar-height: 64px;
+  --control-height-sm: 32px;
+  --control-height-md: 40px;
+  --control-height-lg: 44px;
   --z-sticky: 100;
   --z-dropdown: 1100;
   --z-modal: 1200;
   --z-toast: 1300;
+}
+
+/* ─── Light Theme (Default Root & Explicit data-theme="light") ─────────────── */
+:root,
+:root[data-theme="light"] {
+  color-scheme: light;
+
+  /* Backgrounds & Surfaces */
+  --bg-canvas: #f8fafc;
+  --bg-space: var(--bg-canvas);
+  --bg-deep: #f1f5f9;
+  --bg-surface: #ffffff;
+  --bg-surface-elevated: #ffffff;
+  --bg-surface-subtle: #f1f5f9;
+  --bg-surface-hover: #f1f5f9;
+  --bg-card: #ffffff;
+  --bg-card-solid: #ffffff;
+  --bg-card-hover: #f8fafc;
+  --bg-input: #ffffff;
+  --bg-navbar: rgba(255, 255, 255, 0.9);
+  --bg-mobile-menu: rgba(255, 255, 255, 0.98);
+  --bg-backdrop: rgba(15, 23, 42, 0.48);
+  --bg-glass: rgba(255, 255, 255, 0.88);
+  --bg-glass-light: #f1f5f9;
+  --bg-hover-subtle: rgba(15, 23, 42, 0.06);
+  --bg-ambient-glow:
+    radial-gradient(ellipse at 18% 0%, rgba(91, 70, 229, 0.06) 0%, transparent 55%),
+    radial-gradient(ellipse at 85% 10%, rgba(2, 132, 199, 0.04) 0%, transparent 50%);
+
+  /* Text Hierarchy (all >= 4.5:1 AA on surface & canvas) */
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #475569;
+  --text-accent: #4338ca;
+  --text-on-accent: #ffffff;
+  --hero-title-gradient: linear-gradient(135deg, #0f172a 0%, #4338ca 65%, #5b46e5 100%);
+
+  /* Brand & Semantic Colors */
+  --accent-primary: #5b46e5;
+  --accent-primary-fill: #5b46e5;
+  --accent-primary-hover: #4338ca;
+  --accent-primary-subtle: rgba(91, 70, 229, 0.1);
+  --accent-primary-tint: rgba(91, 70, 229, 0.16);
+  --accent-secondary: #0284c7;
+  --accent-gradient: linear-gradient(135deg, #5b46e5, #6d28d9);
+  --accent-gradient-warm: linear-gradient(135deg, #5b46e5, #7c3aed);
+  --accent-gradient-btn: linear-gradient(135deg, #5b46e5, #4f46e5);
+
+  --accent-green: #15803d;
+  --accent-success: var(--accent-green);
+  --accent-red: #b91c1c;
+  --accent-yellow: #b45309;
+  --accent-gold: #b45309;
+  --accent-cyan: #0369a1;
+  --accent-orange: #c2410c;
+
+  --semantic-success-bg: #f0fdf4;
+  --semantic-success-border: #bbf7d0;
+  --semantic-danger-bg: #fef2f2;
+  --semantic-danger-border: #fecaca;
+  --semantic-danger-hover-bg: #fee2e2;
+  --semantic-warning-bg: #fffbeb;
+  --semantic-warning-border: #fde68a;
+  --semantic-info-bg: #f0f9ff;
+  --semantic-info-border: #bae6fd;
+  --semantic-neutral-bg: #f1f5f9;
+  --semantic-neutral-border: #cbd5e1;
+
+  /* Platform Accent & Chart Tokens */
+  --color-codeforces: #6d28d9;
+  --color-codeforces-text: #6d28d9;
+  --color-codeforces-bg: rgba(109, 40, 217, 0.1);
+  --color-codeforces-border: rgba(109, 40, 217, 0.28);
+  --color-leetcode: #b45309;
+  --color-leetcode-bg: rgba(180, 83, 9, 0.1);
+  --color-leetcode-border: rgba(180, 83, 9, 0.28);
+  --color-codechef: #0e7490;
+  --color-codechef-text: #0e7490;
+  --color-codechef-bg: rgba(14, 116, 144, 0.1);
+  --color-codechef-border: rgba(14, 116, 144, 0.28);
+
+  --chart-grid: #e2e8f0;
+  --chart-axis: #475569;
+  --chart-codeforces: #6d28d9;
+  --chart-leetcode: #b45309;
+  --chart-codechef: #0e7490;
+
+  /* Rank Medals */
+  --rank-gold-bg: #fef3c7;
+  --rank-gold-text: #92400e;
+  --rank-gold-border: #fcd34d;
+  --rank-silver-bg: #f1f5f9;
+  --rank-silver-text: #334155;
+  --rank-silver-border: #cbd5e1;
+  --rank-bronze-bg: #ffedd5;
+  --rank-bronze-text: #9a3412;
+  --rank-bronze-border: #fdba74;
+
+  /* Borders & Focus */
+  --border-color: #e2e8f0;
+  --border-default: #cbd5e1;
+  --border-strong: #94a3b8;
+  --border-subtle: #e2e8f0;
+  --border-glow: #94a3b8;
+  --focus-ring-color: #5b46e5;
+  --focus-ring-shadow: 0 0 0 3px rgba(91, 70, 229, 0.24);
+
+  /* Shadows & Skeleton */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08);
+  --shadow-lg: 0 12px 32px rgba(15, 23, 42, 0.12);
+  --shadow-glow: 0 4px 16px rgba(91, 70, 229, 0.1);
+  --shadow-glow-lg: 0 8px 28px rgba(91, 70, 229, 0.14);
+  --shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --skeleton-base: #e2e8f0;
+  --skeleton-highlight: #f1f5f9;
+}
+
+/* ─── Dark Theme (data-theme="dark") ──────────────────────────────────────── */
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Backgrounds & Surfaces */
+  --bg-canvas: #09090b;
+  --bg-space: var(--bg-canvas);
+  --bg-deep: #0c0c10;
+  --bg-surface: #111114;
+  --bg-surface-elevated: #18181d;
+  --bg-surface-subtle: #141418;
+  --bg-surface-hover: #1f1f27;
+  --bg-card: rgba(17, 17, 20, 0.92);
+  --bg-card-solid: #111114;
+  --bg-card-hover: #1f1f27;
+  --bg-input: #141418;
+  --bg-navbar: rgba(9, 9, 11, 0.86);
+  --bg-mobile-menu: rgba(17, 17, 20, 0.98);
+  --bg-backdrop: rgba(4, 4, 8, 0.78);
+  --bg-glass: rgba(17, 17, 20, 0.82);
+  --bg-glass-light: rgba(31, 31, 39, 0.65);
+  --bg-hover-subtle: rgba(255, 255, 255, 0.08);
+  --bg-ambient-glow:
+    radial-gradient(ellipse at 15% 15%, rgba(124, 106, 242, 0.09) 0%, transparent 50%),
+    radial-gradient(ellipse at 85% 20%, rgba(56, 189, 248, 0.05) 0%, transparent 45%);
+
+  /* Text Hierarchy (#8a93a6 >= 5.7:1 on elevated, distinctly stepped from #a1a1aa) */
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #8a93a6;
+  --text-accent: #c4b5fd;
+  --text-on-accent: #ffffff;
+  --hero-title-gradient: linear-gradient(135deg, #f4f4f5 0%, #c4b5fd 55%, #7c6af2 100%);
+
+  /* Brand & Semantic Colors */
+  --accent-primary: #7c6af2;
+  --accent-primary-fill: #624ce3;
+  --accent-primary-hover: #9182f6;
+  --accent-primary-subtle: rgba(124, 106, 242, 0.16);
+  --accent-primary-tint: rgba(124, 106, 242, 0.24);
+  --accent-secondary: #38bdf8;
+  --accent-gradient: linear-gradient(135deg, #624ce3, #7c6af2, #9182f6);
+  --accent-gradient-warm: linear-gradient(135deg, #7c6af2, #a78bfa);
+  --accent-gradient-btn: linear-gradient(135deg, #5b46e5, #6652e6);
+
+  --accent-green: #34d399;
+  --accent-success: var(--accent-green);
+  --accent-red: #f87171;
+  --accent-yellow: #fbbf24;
+  --accent-gold: #fbbf24;
+  --accent-cyan: #22d3ee;
+  --accent-orange: #fb923c;
+
+  --semantic-success-bg: rgba(52, 211, 153, 0.12);
+  --semantic-success-border: rgba(52, 211, 153, 0.28);
+  --semantic-danger-bg: rgba(248, 113, 113, 0.12);
+  --semantic-danger-border: rgba(248, 113, 113, 0.28);
+  --semantic-danger-hover-bg: rgba(248, 113, 113, 0.2);
+  --semantic-warning-bg: rgba(251, 191, 36, 0.12);
+  --semantic-warning-border: rgba(251, 191, 36, 0.28);
+  --semantic-info-bg: rgba(56, 189, 248, 0.12);
+  --semantic-info-border: rgba(56, 189, 248, 0.28);
+  --semantic-neutral-bg: rgba(148, 163, 184, 0.12);
+  --semantic-neutral-border: rgba(148, 163, 184, 0.26);
+
+  /* Platform Accent & Chart Tokens */
+  --color-codeforces: #7c6af2;
+  --color-codeforces-text: #a78bfa;
+  --color-codeforces-bg: rgba(124, 106, 242, 0.14);
+  --color-codeforces-border: rgba(167, 139, 250, 0.3);
+  --color-leetcode: #fbbf24;
+  --color-leetcode-bg: rgba(251, 191, 36, 0.14);
+  --color-leetcode-border: rgba(251, 191, 36, 0.3);
+  --color-codechef: #06b6d4;
+  --color-codechef-text: #22d3ee;
+  --color-codechef-bg: rgba(34, 211, 238, 0.12);
+  --color-codechef-border: rgba(34, 211, 238, 0.28);
+
+  --chart-grid: #27272a;
+  --chart-axis: #94a3b8;
+  --chart-codeforces: #a78bfa;
+  --chart-leetcode: #fbbf24;
+  --chart-codechef: #22d3ee;
+
+  /* Rank Medals */
+  --rank-gold-bg: rgba(251, 191, 36, 0.15);
+  --rank-gold-text: #fbbf24;
+  --rank-gold-border: rgba(251, 191, 36, 0.3);
+  --rank-silver-bg: rgba(160, 174, 192, 0.12);
+  --rank-silver-text: #cbd5e1;
+  --rank-silver-border: rgba(160, 174, 192, 0.22);
+  --rank-bronze-bg: rgba(205, 127, 50, 0.12);
+  --rank-bronze-text: #e0a96d;
+  --rank-bronze-border: rgba(205, 127, 50, 0.24);
+
+  /* Borders & Focus */
+  --border-color: #27272a;
+  --border-default: #32323a;
+  --border-strong: #52525b;
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-glow: rgba(124, 106, 242, 0.45);
+  --focus-ring-color: #9182f6;
+  --focus-ring-shadow: 0 0 0 3px rgba(124, 106, 242, 0.3);
+
+  /* Shadows & Skeleton */
+  --shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.5);
+  --shadow-md: 0 4px 20px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 12px 40px rgba(0, 0, 0, 0.6);
+  --shadow-glow: 0 0 24px rgba(124, 106, 242, 0.16);
+  --shadow-glow-lg: 0 0 48px rgba(124, 106, 242, 0.14);
+  --shadow-card: 0 4px 24px rgba(0, 0, 0, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  --skeleton-base: rgba(148, 163, 184, 0.1);
+  --skeleton-highlight: rgba(124, 106, 242, 0.18);
 }

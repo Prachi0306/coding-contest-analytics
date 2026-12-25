@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Button from './Button';
+import { AlertCircleIcon, AlertTriangleIcon, CloseIcon } from './Icons';
 
 export default function ErrorBanner({
   title,
@@ -56,7 +57,7 @@ export default function ErrorBanner({
       {...rest}
     >
       <span className="error-banner__icon" aria-hidden="true">
-        {isWarning ? '⚠' : '!'}
+        {isWarning ? <AlertTriangleIcon size={15} /> : <AlertCircleIcon size={15} />}
       </span>
       <div className="error-banner__body">
         {resolvedTitle && <div className="error-banner__title">{resolvedTitle}</div>}
@@ -89,7 +90,7 @@ export default function ErrorBanner({
               disabled={isRetrying}
               aria-label="Dismiss error"
             >
-              ×
+              <CloseIcon size={14} />
             </button>
           )}
         </div>

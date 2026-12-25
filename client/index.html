@@ -7,6 +7,32 @@
     <meta name="referrer" content="no-referrer" />
     <meta name="description" content="Track your Codeforces ratings, visualize your progress, and compete with friends on CodeContest Analytics." />
     <title>CodeContest Analytics — Track Your Competitive Programming Journey</title>
+    <script>
+      (function () {
+        var STORAGE_KEY = 'cca-theme';
+        var VALID = { light: true, dark: true, system: true };
+        var pref = 'system';
+        try {
+          var raw = window.localStorage.getItem(STORAGE_KEY);
+          if (typeof raw === 'string') {
+            var normalized = raw.trim().toLowerCase();
+            if (VALID[normalized]) pref = normalized;
+          }
+        } catch {
+          // Ignore unavailable storage
+        }
+        var isDark = false;
+        try {
+          isDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+        } catch {
+          isDark = false;
+        }
+        var resolved = pref === 'system' ? (isDark ? 'dark' : 'light') : pref;
+        var root = document.documentElement;
+        root.dataset.theme = resolved;
+        root.style.colorScheme = resolved;
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

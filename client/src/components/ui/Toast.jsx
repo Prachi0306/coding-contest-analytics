@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
+import {
+  AlertCircleIcon,
+  AlertTriangleIcon,
+  CheckCircleIcon,
+  CloseIcon,
+  InfoIcon,
+} from './Icons';
 
 const TOAST_META = {
-  success: { className: 'toast--success', label: 'Success', symbol: '✓', role: 'status', live: 'polite' },
-  error: { className: 'toast--error', label: 'Error', symbol: '!', role: 'alert', live: 'assertive' },
-  warning: { className: 'toast--warning', label: 'Warning', symbol: '⚠', role: 'alert', live: 'assertive' },
-  info: { className: 'toast--info', label: 'Info', symbol: 'i', role: 'status', live: 'polite' },
+  success: { className: 'toast--success', label: 'Success', Icon: CheckCircleIcon, role: 'status', live: 'polite' },
+  error: { className: 'toast--error', label: 'Error', Icon: AlertCircleIcon, role: 'alert', live: 'assertive' },
+  warning: { className: 'toast--warning', label: 'Warning', Icon: AlertTriangleIcon, role: 'alert', live: 'assertive' },
+  info: { className: 'toast--info', label: 'Info', Icon: InfoIcon, role: 'status', live: 'polite' },
 };
 
 export default function Toast({
@@ -17,6 +24,7 @@ export default function Toast({
   onDismiss,
 }) {
   const meta = TOAST_META[variant] || TOAST_META.info;
+  const ToastIcon = meta.Icon;
   const [paused, setPaused] = useState(false);
   const remainingRef = useRef(duration);
   const prevTriggerRef = useRef({ duration, revision });
@@ -80,7 +88,7 @@ export default function Toast({
       onKeyDown={handleKeyDown}
     >
       <span className="toast__badge" aria-hidden="true">
-        {meta.symbol}
+        <ToastIcon size={14} />
       </span>
       <div className="toast__body">
         {title && <div className="toast__title">{title}</div>}
@@ -92,7 +100,7 @@ export default function Toast({
         onClick={() => onDismiss?.(id)}
         aria-label={`Dismiss ${meta.label.toLowerCase()} notification`}
       >
-        ×
+        <CloseIcon size={14} />
       </button>
     </div>
   );

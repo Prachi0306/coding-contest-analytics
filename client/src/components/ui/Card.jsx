@@ -8,11 +8,12 @@ const PADDING_CLASSES = {
 export function Card({
   padding = 'md',
   interactive = false,
-  as: Component = 'div',
+  as = 'div',
   className = '',
   children,
   ...rest
 }) {
+  const Tag = as;
   const classes = [
     'card',
     PADDING_CLASSES[padding] || '',
@@ -23,9 +24,9 @@ export function Card({
     .join(' ');
 
   return (
-    <Component className={classes} {...rest}>
+    <Tag className={classes} {...rest}>
       {children}
-    </Component>
+    </Tag>
   );
 }
 
@@ -37,11 +38,12 @@ export function CardHeader({ className = '', children, ...rest }) {
   );
 }
 
-export function CardTitle({ as: Component = 'h2', className = '', children, ...rest }) {
+export function CardTitle({ as = 'h2', className = '', children, ...rest }) {
+  const Tag = as;
   return (
-    <Component className={`card-title ${className}`.trim()} {...rest}>
+    <Tag className={`card-title ${className}`.trim()} {...rest}>
       {children}
-    </Component>
+    </Tag>
   );
 }
 

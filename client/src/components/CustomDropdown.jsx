@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CheckIcon, ChevronDownIcon } from './ui/Icons';
 
 export default function CustomDropdown({
   id,
@@ -325,7 +326,7 @@ export default function CustomDropdown({
             isOpen ? 'custom-dropdown__arrow--up' : ''
           }`}
         >
-          ▼
+          <ChevronDownIcon size={14} />
         </span>
       </button>
 
@@ -384,7 +385,7 @@ export default function CustomDropdown({
                   )}
                   {isSelected && (
                     <span className="custom-dropdown__item-check" aria-hidden="true">
-                      ✓
+                      <CheckIcon size={14} />
                     </span>
                   )}
                 </div>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Button from './Button';
+import { CloseIcon } from './Icons';
 
 const FOCUSABLE_SELECTOR = [
   'a[href]',
@@ -196,7 +197,7 @@ export default function ConfirmModal({
             disabled={isBusy}
             aria-label="Close confirmation dialog"
           >
-            ×
+            <CloseIcon size={16} />
           </button>
         </div>
 
