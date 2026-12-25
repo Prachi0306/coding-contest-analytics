@@ -115,8 +115,10 @@ async function fetchProfile(handle) {
   }
 }
 
-async function getContestDetailsAndProblems(contestId) {
-  return codeforcesService.getContestDetailsAndProblems(contestId);
+async function getContestDetailsAndProblems(contestId, options = undefined) {
+  return options !== undefined
+    ? codeforcesService.getContestDetailsAndProblems(contestId, options)
+    : codeforcesService.getContestDetailsAndProblems(contestId);
 }
 
 async function getUserContestSubmissions(contestId, handle) {

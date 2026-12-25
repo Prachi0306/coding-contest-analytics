@@ -821,10 +821,44 @@ export default function UpsolvePage() {
             ) : listError ? null : upsolveData ? (
               <div className="upsolve-results">
                 <Card style={{ marginBottom: 'var(--space-lg)' }}>
-                  <h3 style={{ fontFamily: 'var(--font-display)', fontWeight: 700, color: 'var(--text-primary)', marginBottom: '8px' }}>
-                    {upsolveData.contest?.name}
-                  </h3>
-                  {upsolveData.participated !== false ? (
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
+                    <h3 style={{ fontFamily: 'var(--font-display)', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
+                      {upsolveData.contest?.name}
+                    </h3>
+                    {activeContestLink && (
+                      <Button
+                        as="a"
+                        href={activeContestLink}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        variant="outline"
+                        size="sm"
+                      >
+                        View Contest
+                      </Button>
+                    )}
+                  </div>
+                  {upsolveData.submissionHistoryAvailable === false ? (
+                    <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
+                      <span>📊 {upsolveData.totalProblems} total problems</span>
+                      {(upsolveData.upsolvedAfter?.length || 0) > 0 && (
+                        <span style={{ color: 'var(--accent-cyan)' }}>
+                          🔄 {upsolveData.upsolvedAfter.length} manually marked solved
+                        </span>
+                      )}
+                      {(upsolveData.unsolved?.length || 0) > 0 && (
+                        <span style={{ color: 'var(--accent-red)' }}>
+                          ❌ {upsolveData.unsolved.length} manually marked unsolved
+                        </span>
+                      )}
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        ❔ {upsolveData.unknownStatus?.length || 0} submission status unknown
+                      </span>
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        (Automated submission history unavailable)
+                      </span>
+                    </div>
+                  ) : upsolveData.participated !== false ? (
                     <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
                       <span>📊 {upsolveData.totalProblems} total problems</span>
                       <span style={{ color: 'var(--accent-green)' }}>
@@ -836,27 +870,19 @@ export default function UpsolvePage() {
                       <span style={{ color: 'var(--accent-red)' }}>
                         ❌ {upsolveData.unsolved?.length || 0} unsolved
                       </span>
-                      {upsolveData.submissionHistoryAvailable !== false ? (
-                        <>
-                          <span style={{ color: 'var(--text-muted)' }}>
-                            ⚪ {upsolveData.unattempted?.length || 0} unattempted
-                          </span>
-                          <span style={{ color: 'var(--text-primary)' }}>
-                            📝 {(upsolveData.totalProblems || 0) - (upsolveData.unattempted?.length || 0) - (upsolveData.unknownStatus?.length || 0)} attempted
-                          </span>
-                        </>
-                      ) : (
-                        <span style={{ color: 'var(--text-muted)' }}>
-                          ❔ {upsolveData.unknownStatus?.length || 0} submission status unknown
-                        </span>
-                      )}
+                      <span style={{ color: 'var(--text-muted)' }}>
+                        ⚪ {upsolveData.unattempted?.length || 0} unattempted
+                      </span>
+                      <span style={{ color: 'var(--text-primary)' }}>
+                        📝 {(upsolveData.totalProblems || 0) - (upsolveData.unattempted?.length || 0) - (upsolveData.unknownStatus?.length || 0)} attempted
+                      </span>
                       <span style={{ color: 'var(--text-primary)', opacity: 0.8 }}>
                         (Total Attempts: {upsolveData.totalAttempts || 0})
                       </span>
                     </div>
                   ) : (
                     <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                      {upsolveData.contest?.platform || 'Contest'}
+                      📊 {upsolveData.totalProblems} total problems — {upsolveData.contest?.platform || 'Contest'}
                     </div>
                   )}
                 </Card>

@@ -1026,11 +1026,14 @@ class UpsolvingService {
       .lean();
 
     if (existingContest) {
-      const endTime = new Date(
-        new Date(existingContest.startTime).getTime() + (existingContest.duration || 0) * 1000
-      );
-      if (new Date() < endTime) {
-        throw AppError.badRequest('This contest has not ended yet. Upsolve is available for past contests only.');
+      const existingStart = existingContest.startTime ? new Date(existingContest.startTime) : new Date(NaN);
+      if (!Number.isNaN(existingStart.getTime())) {
+        const endTime = new Date(
+          existingStart.getTime() + (existingContest.duration || 0) * 1000
+        );
+        if (new Date() < endTime) {
+          throw AppError.badRequest('This contest has not ended yet. Upsolve is available for past contests only.');
+        }
       }
     }
 
@@ -1041,7 +1044,9 @@ class UpsolvingService {
     else if (plat === 'codechef') serviceAdapter = codechefService;
     else serviceAdapter = leetcodeService;
 
-    const data = await serviceAdapter.getContestDetailsAndProblems(externalContestId);
+    const data = existingContest
+      ? await serviceAdapter.getContestDetailsAndProblems(externalContestId, { existingContest })
+      : await serviceAdapter.getContestDetailsAndProblems(externalContestId);
     if (!data || !Array.isArray(data.problems) || data.problems.length === 0) {
       throw AppError.badRequest('No problems found for this contest');
     }
@@ -1118,8 +1123,10 @@ class UpsolvingService {
 
     let userSubmissions = [];
     let submissionSyncWarning = null;
+    let submissionHistoryAvailable = true;
     if (plat === 'codeforces') {
       if (!handle) {
+        submissionHistoryAvailable = false;
         submissionSyncWarning =
           'No Codeforces handle configured. Problem list synced without automated submission history.';
       } else {
@@ -1128,6 +1135,7 @@ class UpsolvingService {
             userSubmissions = await serviceAdapter.getUserContestSubmissions(externalContestId, handle);
           }
         } catch (err) {
+          submissionHistoryAvailable = false;
           submissionSyncWarning =
             err?.message || 'Failed to fetch Codeforces contest submissions; showing problem list without synced submissions.';
           logger.warn(`Failed to fetch contest submissions for user ${handle}: ${err.message}`);
@@ -1135,6 +1143,7 @@ class UpsolvingService {
       }
     } else {
       const cap = this._getSubmissionHistoryCapability(plat, '');
+      submissionHistoryAvailable = cap.submissionHistoryAvailable;
       submissionSyncWarning = cap.submissionHistoryReason;
     }
 
@@ -1148,6 +1157,8 @@ class UpsolvingService {
       success: true,
       problemsAdded: problemOps.length,
       contestId: contest._id,
+      submissionHistoryAvailable,
+      submissionHistoryReason: submissionHistoryAvailable ? null : submissionSyncWarning,
       submissionSyncWarning,
       contest: {
         _id: contest._id,

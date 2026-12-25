@@ -1,4 +1,5 @@
 const axios = require('axios');
+const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 
 
@@ -334,31 +335,173 @@ async function fetchProfile(handle) {
   }
 }
 
-async function getContestDetailsAndProblems(contestId) {
-  try {
-    const data = await _requestWithRetry(`https://www.codechef.com/api/contests/${contestId}`);
-    if (data.status !== 'success' || !data.code) {
-      throw new Error('CodeChef contest not found');
+function _parseCodeChefDate(value) {
+  if (value === null || value === undefined || typeof value === 'boolean') {
+    return null;
+  }
+
+  if (value instanceof Date) {
+    return Number.isNaN(value.getTime()) || value.getUTCFullYear() < 2005
+      ? null
+      : new Date(value.getTime());
+  }
+
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value <= 0) return null;
+    const ms = value < 1e12 ? value * 1000 : value;
+    const d = new Date(ms);
+    return Number.isNaN(d.getTime()) || d.getUTCFullYear() < 2005 ? null : d;
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    if (!trimmed) return null;
+
+    if (/^\d+(?:\.\d+)?$/.test(trimmed)) {
+      return _parseCodeChefDate(Number(trimmed));
     }
 
-    const parsedStart = data.startDate ? new Date(data.startDate) : new Date(NaN);
-    if (Number.isNaN(parsedStart.getTime())) {
-      throw new Error('CodeChef contest has an invalid or missing start date');
+    const collapsed = trimmed.replace(/\s+/g, ' ');
+
+    // CodeChef frequently returns IST strings without an explicit timezone offset
+    const hasExplicitTz = /(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC)$/i.test(collapsed);
+    if (!hasExplicitTz) {
+      if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(?::\d{2})?$/.test(collapsed)) {
+        const isoBase = collapsed.replace(' ', 'T');
+        const withSecs = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(isoBase) ? `${isoBase}:00` : isoBase;
+        const istParsed = new Date(`${withSecs}+05:30`);
+        if (!Number.isNaN(istParsed.getTime()) && istParsed.getUTCFullYear() >= 2005) {
+          return istParsed;
+        }
+      }
+      const istNamed = new Date(`${collapsed} +0530`);
+      if (!Number.isNaN(istNamed.getTime()) && istNamed.getUTCFullYear() >= 2005) {
+        return istNamed;
+      }
     }
-    const parsedDurMin = parseInt(data.duration, 10);
-    const duration = Number.isFinite(parsedDurMin) && parsedDurMin >= 0 ? parsedDurMin * 60 : 0;
+
+    const parsed = new Date(collapsed);
+    if (!Number.isNaN(parsed.getTime()) && parsed.getUTCFullYear() >= 2005) {
+      return parsed;
+    }
+  }
+
+  return null;
+}
+
+function _extractCodeChefContestTiming(data, existingContest = null) {
+  const startCandidates = [
+    data?.contest_start_date_iso,
+    data?.startDate,
+    data?.start_date,
+    data?.startTime,
+    data?.start_time,
+    data?.time?.start,
+    data?.time?.start_time,
+    data?.time?.startDate,
+    data?.contest_start_date,
+  ];
+
+  let parsedStart = null;
+  for (const candidate of startCandidates) {
+    parsedStart = _parseCodeChefDate(candidate);
+    if (parsedStart) break;
+  }
+
+  if (!parsedStart && existingContest?.startTime) {
+    parsedStart = _parseCodeChefDate(existingContest.startTime);
+  }
+
+  if (!parsedStart) {
+    return null;
+  }
+
+  const endCandidates = [
+    data?.contest_end_date_iso,
+    data?.endDate,
+    data?.end_date,
+    data?.endTime,
+    data?.end_time,
+    data?.time?.end,
+    data?.time?.end_time,
+    data?.time?.endDate,
+    data?.contest_end_date,
+  ];
+
+  let parsedEnd = null;
+  for (const candidate of endCandidates) {
+    parsedEnd = _parseCodeChefDate(candidate);
+    if (parsedEnd) break;
+  }
+
+  let duration = null;
+  const rawDurMin = data?.duration ?? data?.contest_duration;
+  const parsedDurMin = Number(rawDurMin);
+  if (
+    rawDurMin !== null &&
+    rawDurMin !== undefined &&
+    rawDurMin !== '' &&
+    Number.isFinite(parsedDurMin) &&
+    parsedDurMin > 0
+  ) {
+    duration = Math.round(parsedDurMin * 60);
+  } else if (parsedEnd && parsedEnd.getTime() > parsedStart.getTime()) {
+    duration = Math.round((parsedEnd.getTime() - parsedStart.getTime()) / 1000);
+  } else if (
+    existingContest &&
+    existingContest.duration !== undefined &&
+    existingContest.duration !== null &&
+    Number.isFinite(Number(existingContest.duration)) &&
+    Number(existingContest.duration) >= 0
+  ) {
+    duration = Math.round(Number(existingContest.duration));
+  } else {
+    duration = 0;
+  }
+
+  return { parsedStart, duration };
+}
+
+async function getContestDetailsAndProblems(contestId, options = {}) {
+  const existingContest = options?.existingContest || null;
+  try {
+    const data = await _requestWithRetry(`https://www.codechef.com/api/contests/${encodeURIComponent(String(contestId))}`);
+    if (!data || data.status !== 'success' || !data.code) {
+      throw AppError.notFound('CodeChef contest not found');
+    }
+
+    const timing = _extractCodeChefContestTiming(data, existingContest);
+    if (!timing) {
+      throw AppError.badRequest(
+        'CodeChef contest has an invalid or missing start date and no valid stored start time'
+      );
+    }
 
     const contest = {
       platform: PLATFORM,
       contestId: data.code,
-      name: data.name,
-      startTime: parsedStart.toISOString(),
-      duration,
+      name: data.name || existingContest?.name || data.code,
+      startTime: timing.parsedStart.toISOString(),
+      duration: timing.duration,
     };
 
     const problems = [];
-    if (data.problems) {
+    if (Array.isArray(data.problems)) {
+      for (const item of data.problems) {
+        if (!item) continue;
+        const code = String(item.code || item.problem_code || '').trim();
+        if (!code) continue;
+        problems.push({
+          contestId: data.code,
+          index: code,
+          name: item.name || item.problem_name || code,
+          rating: null,
+          tags: [],
+        });
+      }
+    } else if (data.problems && typeof data.problems === 'object') {
       for (const [code, details] of Object.entries(data.problems)) {
+        if (!code || !details || typeof details !== 'object') continue;
         problems.push({
           contestId: data.code,
           index: code,
@@ -370,20 +513,38 @@ async function getContestDetailsAndProblems(contestId) {
     }
 
     if (problems.length === 0) {
-      throw new Error('No problems found for this CodeChef contest');
+      throw AppError.badRequest('No problems found for this CodeChef contest');
     }
 
     return { contest, problems };
   } catch (error) {
     logger.error(`CodeChef getContestDetailsAndProblems error for ${contestId}`, { error: error.message });
-    throw error;
+    if (error.isOperational) {
+      throw error;
+    }
+    const status = error.statusCode || error.response?.status;
+    if (status === 404) {
+      throw AppError.notFound('CodeChef contest not found');
+    }
+    if (status === 402 || status === 403 || status === 429) {
+      throw AppError.serviceUnavailable(
+        'CodeChef contest API is temporarily unavailable due to rate limiting or Cloudflare protection.'
+      );
+    }
+    throw AppError.serviceUnavailable('Failed to fetch CodeChef contest details. Please try again later.');
   }
 }
 
 async function getUserContestSubmissions(contestId, handle) {
   // CodeChef's submissions API is heavily protected by Cloudflare.
   // We cannot reliably fetch contest-specific submissions from the backend.
-  throw new Error('CodeChef contest submissions API is protected by Cloudflare and cannot be fetched server-side.');
+  throw AppError.badRequest('CodeChef contest submissions API is protected by Cloudflare and cannot be fetched server-side.');
 }
 
-module.exports = { fetchProfile, getContestDetailsAndProblems, getUserContestSubmissions, PLATFORM };
+module.exports = {
+  fetchProfile,
+  getContestDetailsAndProblems,
+  getUserContestSubmissions,
+  _parseCodeChefDate,
+  PLATFORM,
+};

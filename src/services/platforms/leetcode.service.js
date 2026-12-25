@@ -1,4 +1,5 @@
 const axios = require('axios');
+const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 
 
@@ -373,12 +374,12 @@ async function getContestDetailsAndProblems(contestId) {
     const contestData = data?.data?.contest;
 
     if (!contestData) {
-      throw new Error(`LeetCode contest "${contestId}" not found`);
+      throw AppError.notFound(`LeetCode contest "${contestId}" not found`);
     }
 
     const startSec = Number(contestData.startTime);
     if (!Number.isFinite(startSec) || startSec <= 0) {
-      throw new Error(`LeetCode contest "${contestId}" has an invalid or missing start time`);
+      throw AppError.badRequest(`LeetCode contest "${contestId}" has an invalid or missing start time`);
     }
     const parsedDur = Number(contestData.duration);
     const duration = Number.isFinite(parsedDur) && parsedDur >= 0 ? Math.round(parsedDur) : 0;
@@ -406,20 +407,29 @@ async function getContestDetailsAndProblems(contestId) {
     }
 
     if (problems.length === 0) {
-      throw new Error('No problems found for this LeetCode contest');
+      throw AppError.badRequest('No problems found for this LeetCode contest');
     }
 
     return { contest, problems };
   } catch (error) {
     logger.error(`LeetCode getContestDetailsAndProblems error for ${contestId}`, { error: error.message });
-    throw error;
+    if (error.isOperational) {
+      throw error;
+    }
+    const status = error.statusCode || error.response?.status;
+    if (status === 403 || status === 429) {
+      throw AppError.serviceUnavailable(
+        'LeetCode contest API is temporarily unavailable due to rate limiting or Cloudflare protection.'
+      );
+    }
+    throw AppError.serviceUnavailable('Failed to fetch LeetCode contest details. Please try again later.');
   }
 }
 
 async function getUserContestSubmissions(contestId, handle) {
   // LeetCode's GraphQL does not expose a user's submissions for a specific past contest.
   // The REST API for contest rankings requires pagination through thousands of users and is protected by Cloudflare.
-  throw new Error('LeetCode does not expose a public API to fetch a user\'s submission history for a specific past contest.');
+  throw AppError.badRequest('LeetCode does not expose a public API to fetch a user\'s submission history for a specific past contest.');
 }
 
 module.exports = { fetchProfile, getContestDetailsAndProblems, getUserContestSubmissions, PLATFORM };

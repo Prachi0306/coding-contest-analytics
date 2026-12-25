@@ -226,7 +226,7 @@ describe('CCA-202: Codeforces API Throttling & Contest Lookup Optimization', () 
   });
 
   describe('Contest lookup optimization & deduplication', () => {
-    it('getContestDetailsAndProblems uses single /contest.standings call with contest metadata instead of fetching /contest.list', async () => {
+    it('getContestDetailsAndProblems uses single anonymous /contest.standings GET with contestId only for non-gym contests', async () => {
       const getSpy = jest.spyOn(codeforcesService.client, 'get').mockResolvedValue({
         data: {
           status: 'OK',
@@ -254,11 +254,49 @@ describe('CCA-202: Codeforces API Throttling & Contest Lookup Optimization', () 
       expect(listSpy).not.toHaveBeenCalled();
       expect(getSpy).toHaveBeenCalledTimes(1);
       expect(getSpy).toHaveBeenCalledWith('/contest.standings', {
-        params: { contestId: 2050, from: 1, count: 1 },
+        params: { contestId: 2050 },
       });
+      expect(getSpy.mock.calls[0][1].params.from).toBeUndefined();
+      expect(getSpy.mock.calls[0][1].params.count).toBeUndefined();
+      expect(getSpy.mock.calls[0][1].params.apiKey).toBeUndefined();
+      expect(getSpy.mock.calls[0][1].headers).toBeUndefined();
       expect(details.contest.contestId).toBe(2050);
       expect(details.contest.name).toBe('Codeforces Round 991 (Div. 3)');
       expect(details.problems).toHaveLength(2);
+    });
+
+    it('getContestDetailsAndProblems preserves from/count parameters for gym contests', async () => {
+      const getSpy = jest.spyOn(codeforcesService.client, 'get').mockResolvedValue({
+        data: {
+          status: 'OK',
+          result: {
+            contest: {
+              id: 100500,
+              name: '2014 Gym Contest',
+              type: 'ICPC',
+              phase: 'FINISHED',
+              startTimeSeconds: 1410000000,
+              durationSeconds: 18000,
+            },
+            problems: [
+              { contestId: 100500, index: 'A', name: 'Problem A', tags: [] },
+            ],
+            rows: [],
+          },
+        },
+      });
+
+      const detailsByFlag = await codeforcesService.getContestDetailsAndProblems(9001, { gym: true });
+      const detailsById = await codeforcesService.getContestDetailsAndProblems(100500);
+
+      expect(getSpy).toHaveBeenNthCalledWith(1, '/contest.standings', {
+        params: { contestId: 9001, from: 1, count: 1 },
+      });
+      expect(getSpy).toHaveBeenNthCalledWith(2, '/contest.standings', {
+        params: { contestId: 100500, from: 1, count: 1 },
+      });
+      expect(detailsById.problems).toHaveLength(1);
+      expect(detailsByFlag.problems).toHaveLength(1);
     });
 
     it('falls back to MongoDB Contest lookup before calling /contest.list when standings omits contest metadata', async () => {

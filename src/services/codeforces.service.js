@@ -371,12 +371,21 @@ class CodeforcesService {
   }
 
 
-  async getContestDetailsAndProblems(contestId) {
-    const result = await this._request('/contest.standings', {
-      contestId,
-      from: 1,
-      count: 1,
-    });
+  async getContestDetailsAndProblems(contestId, options = {}) {
+    const isGym = Boolean(
+      options?.gym ||
+      options?.existingContest?.gym ||
+      options?.existingContest?.isGym ||
+      Number(contestId) >= 100000
+    );
+
+    // Codeforces rejects extra parameters (from/count) or auth on non-gym standings;
+    // non-gym requests must be anonymous GET with only contestId.
+    const params = isGym
+      ? { contestId, from: 1, count: 1 }
+      : { contestId };
+
+    const result = await this._request('/contest.standings', params);
 
     const problems = result?.problems;
     if (!Array.isArray(problems) || problems.length === 0) {

@@ -1,5 +1,6 @@
 const fs = require('fs');
 const path = require('path');
+const axios = require('axios');
 const request = require('supertest');
 const esbuild = require('../../client/node_modules/esbuild');
 
@@ -738,6 +739,241 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       expect(recMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }));
       expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Back On Page1');
       h.unmount();
+    });
+
+    it('UpsolvePage does not display misleading 0 solved or Total Attempts: 0 for LeetCode when submissionHistoryAvailable is false', async () => {
+      const lcContest = {
+        _id: '507f1f77bcf86cd799439177',
+        contestId: 'weekly-contest-420',
+        platform: 'leetcode',
+        name: 'Weekly Contest 420',
+        startTime: new Date(Date.now() - 10 * 86400000).toISOString(),
+        duration: 5400,
+      };
+      const reason = 'LeetCode does not expose automated submission history via public APIs; mark problems manually.';
+
+      const h = mountUpsolvePage({
+        getContestsImpl: jest.fn().mockResolvedValue({ data: { contests: [lcContest] } }),
+        getStatsImpl: jest.fn().mockResolvedValue({ data: { totalContests: 0, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 0 } }),
+        getRecommendationsImpl: jest.fn().mockResolvedValue({
+          data: { recommendations: [], total: 0, page: 1, limit: 10, totalPages: 0, hasNextPage: false },
+        }),
+        getUpsolveListImpl: jest.fn().mockResolvedValue({
+          data: {
+            available: true,
+            contest: lcContest,
+            participated: true,
+            participatedDuringContest: false,
+            hasManualOverrides: true,
+            submissionHistoryAvailable: false,
+            submissionHistoryReason: reason,
+            totalProblems: 2,
+            totalAttempts: 0,
+            solvedDuringContest: [],
+            upsolvedAfter: [
+              { problemId: 'p1', index: 'Q1', name: 'Two Sum Variant', status: 'upsolved', difficulty: 'Easy', url: 'https://leetcode.com/problems/two-sum/' },
+            ],
+            unsolved: [],
+            unattempted: [],
+            unknownStatus: [
+              { problemId: 'p2', index: 'Q2', name: 'Medium Task', status: 'unknown', difficulty: 'Medium', url: 'https://leetcode.com/problems/medium-task/' },
+            ],
+          },
+        }),
+      });
+      await h.flushMicrotasks();
+
+      const contestSelect = h.findAll((n) => n.id === 'upsolve-contest-select')[0];
+      contestSelect.onChange('507f1f77bcf86cd799439177');
+      await h.flushMicrotasks();
+
+      const cardText = JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0]);
+      expect(cardText).toContain(reason);
+      expect(cardText).toContain('submission status unknown');
+      expect(cardText).toContain('Automated submission history unavailable');
+      expect(cardText).toContain('manually marked solved');
+      expect(cardText).not.toContain('solved during contest');
+      expect(cardText).not.toContain('Total Attempts');
+      h.unmount();
+    });
+  });
+
+  describe('4. Staging Bug Fixes: CodeChef dates & operational errors across platforms', () => {
+    it('codechefService parses contest_start_date_iso, Unix time.start/end, naive IST dates, existingContest fallback, and rejects missing dates cleanly', async () => {
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          contest_start_date_iso: '2026-10-14T20:00:00+05:30',
+          contest_duration: 120,
+          problems: {
+            P1: { name: 'Alpha Problem', category_name: 'school' },
+          },
+        },
+      });
+      const isoDetails = await codechefService.getContestDetailsAndProblems('START270');
+      expect(isoDetails.contest.startTime).toBe('2026-10-14T14:30:00.000Z');
+      expect(isoDetails.contest.duration).toBe(7200);
+      expect(isoDetails.problems).toHaveLength(1);
+
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          time: { start: 1791988200, end: 1791995400 },
+          problems: [{ problem_code: 'P2', problem_name: 'Beta Problem' }],
+        },
+      });
+      const unixDetails = await codechefService.getContestDetailsAndProblems('START270');
+      expect(unixDetails.contest.startTime).toBe(new Date(1791988200 * 1000).toISOString());
+      expect(unixDetails.contest.duration).toBe(7200);
+      expect(unixDetails.problems[0].index).toBe('P2');
+      expect(unixDetails.problems[0].name).toBe('Beta Problem');
+
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          start_date: '14 Oct 2026  20:00:00',
+          problems: { P3: { name: 'Gamma' } },
+        },
+      });
+      const istDetails = await codechefService.getContestDetailsAndProblems('START270');
+      expect(istDetails.contest.startTime).toBe('2026-10-14T14:30:00.000Z');
+
+      const storedStart = new Date('2026-10-14T14:30:00.000Z');
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          problems: { P4: { name: 'Delta' } },
+        },
+      });
+      const fallbackDetails = await codechefService.getContestDetailsAndProblems('START270', {
+        existingContest: { startTime: storedStart, duration: 7200 },
+      });
+      expect(fallbackDetails.contest.startTime).toBe(storedStart.toISOString());
+      expect(fallbackDetails.contest.duration).toBe(7200);
+
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          problems: { P5: { name: 'No Date' } },
+        },
+      });
+      await expect(codechefService.getContestDetailsAndProblems('START270')).rejects.toMatchObject({
+        name: 'AppError',
+        statusCode: 400,
+        isOperational: true,
+      });
+    });
+
+    it('POST /api/upsolve/sync/:contestId returns 200 with existingContest fallback and operational 400/404/503 (never 500) on upstream errors', async () => {
+      const app = createApp();
+      const userId = '507f1f77bcf86cd799439199';
+      const tokens = generateAuthTokens({ id: userId, email: 'u@example.com', username: 'u_test' });
+      const userDoc = {
+        _id: userId,
+        email: 'u@example.com',
+        username: 'u_test',
+        isActive: true,
+        handles: { codechef: 'cc_u', leetcode: 'lc_u' },
+        getResolvedHandles: () => ({ codechef: 'cc_u', leetcode: 'lc_u' }),
+      };
+
+      jest.spyOn(User, 'findById').mockImplementation(() => ({
+        select: jest.fn().mockResolvedValue(userDoc),
+      }));
+      jest.spyOn(cacheMiddleware, 'clearUserCache').mockResolvedValue();
+
+      const makeQuery = (val) => {
+        const q = Promise.resolve(val);
+        q.select = jest.fn(() => q);
+        q.lean = jest.fn(() => q);
+        return q;
+      };
+
+      // Case 1: Stored CodeChef contest provides startTime fallback -> HTTP 200
+      const storedContest = {
+        _id: '507f1f77bcf86cd799439188',
+        contestId: 'START270',
+        platform: 'codechef',
+        name: 'Starters 270',
+        startTime: new Date('2026-10-14T14:30:00.000Z'),
+        duration: 7200,
+      };
+      jest.spyOn(Contest, 'findOne').mockImplementation(() => makeQuery(storedContest));
+      jest.spyOn(Contest, 'findOneAndUpdate').mockResolvedValue(storedContest);
+      jest.spyOn(Contest, 'findById').mockResolvedValue(storedContest);
+      jest.spyOn(Problem, 'bulkWrite').mockResolvedValue({ upsertedCount: 1 });
+      jest.spyOn(Problem, 'find').mockReturnValue({
+        sort: jest.fn().mockResolvedValue([
+          { _id: 'p_cc_1', problemId: 'ST270A', index: 'ST270A', name: 'Chef Problem A', platform: 'codechef', difficulty: 'school', url: 'https://www.codechef.com/problems/ST270A' },
+        ]),
+      });
+      jest.spyOn(Submission, 'find').mockReturnValue({
+        sort: jest.fn().mockResolvedValue([]),
+      });
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          problems: { ST270A: { name: 'Chef Problem A', category_name: 'school' } },
+        },
+      });
+
+      const okRes = await request(app)
+        .post('/api/upsolve/sync/START270?platform=codechef')
+        .set('Authorization', `Bearer ${tokens.accessToken}`);
+
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.success).toBe(true);
+      expect(okRes.body.data.submissionHistoryAvailable).toBe(false);
+
+      // Case 2: No stored contest and API omits startDate -> operational HTTP 400, not 500
+      jest.spyOn(Contest, 'findOne').mockImplementation(() => makeQuery(null));
+      jest.spyOn(axios, 'get').mockResolvedValueOnce({
+        data: {
+          status: 'success',
+          code: 'START270',
+          name: 'Starters 270',
+          problems: { ST270A: { name: 'Chef Problem A' } },
+        },
+      });
+
+      const badDateRes = await request(app)
+        .post('/api/upsolve/sync/START270?platform=codechef')
+        .set('Authorization', `Bearer ${tokens.accessToken}`);
+
+      expect(badDateRes.status).toBe(400);
+      expect(badDateRes.body.success).toBe(false);
+
+      // Case 3: LeetCode GraphQL error -> operational 503 (or 404 when missing), not 500
+      const err403 = Object.assign(new Error('Request failed with status code 403'), {
+        response: { status: 403 },
+      });
+      jest.spyOn(axios, 'post').mockRejectedValueOnce(err403);
+      const lcBlockedRes = await request(app)
+        .post('/api/upsolve/sync/weekly-contest-420?platform=leetcode')
+        .set('Authorization', `Bearer ${tokens.accessToken}`);
+
+      expect(lcBlockedRes.status).toBe(503);
+      expect(lcBlockedRes.body.success).toBe(false);
+
+      jest.spyOn(axios, 'post').mockResolvedValueOnce({ data: { data: { contest: null } } });
+      const lcNotFoundRes = await request(app)
+        .post('/api/upsolve/sync/missing-lc-contest?platform=leetcode')
+        .set('Authorization', `Bearer ${tokens.accessToken}`);
+
+      expect(lcNotFoundRes.status).toBe(404);
+      expect(lcNotFoundRes.body.success).toBe(false);
     });
   });
 });
