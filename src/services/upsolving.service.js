@@ -598,37 +598,8 @@ class UpsolvingService {
     const pageNum = Math.max(1, parseInt(options.page, 10) || 1);
     const limitNum = Math.min(100, Math.max(1, parseInt(options.limit, 10) || 20));
 
-    const activeHandle = await this._resolveActiveCodeforcesHandle(userId, options.activeHandle);
-    const matchFilter = this._buildSubmissionVisibilityMatch(userId, activeHandle);
-
-    let subQuery = Submission.find(matchFilter);
-    if (subQuery && typeof subQuery.sort === 'function') {
-      subQuery = subQuery.sort({ timestamp: 1 });
-    }
-    if (subQuery && typeof subQuery.lean === 'function') {
-      subQuery = subQuery.lean();
-    }
-    const rawSubmissions = (await subQuery) || [];
-    const visibleSubmissions = this._filterSubmissionsByHandle(rawSubmissions, activeHandle);
-
-    const subsByContest = new Map();
-    const contestIdList = [];
-    const seenContestIds = new Set();
-
-    for (const sub of visibleSubmissions) {
-      if (!sub || !sub.contestId) continue;
-      const cid = String(sub.contestId);
-      if (!subsByContest.has(cid)) {
-        subsByContest.set(cid, []);
-      }
-      subsByContest.get(cid).push(sub);
-      if (!seenContestIds.has(cid)) {
-        seenContestIds.add(cid);
-        contestIdList.push(sub.contestId);
-      }
-    }
-
-    if (contestIdList.length === 0) {
+    // Strictly contest-scoped queue: never fall back to global recommendations when no contest is selected
+    if (!contestIdFilter) {
       return {
         recommendations: [],
         total: 0,
@@ -640,23 +611,7 @@ class UpsolvingService {
       };
     }
 
-    const filteredContestIds = contestIdFilter
-      ? contestIdList.filter((id) => String(id) === contestIdFilter)
-      : contestIdList;
-
-    if (filteredContestIds.length === 0) {
-      return {
-        recommendations: [],
-        total: 0,
-        page: pageNum,
-        limit: limitNum,
-        totalPages: 1,
-        hasPrevPage: false,
-        hasNextPage: false,
-      };
-    }
-
-    const contestQueryFilter = { _id: { $in: filteredContestIds } };
+    const contestQueryFilter = { _id: { $in: [contestIdFilter] } };
     if (platform && platform !== 'all') {
       contestQueryFilter.platform = platform;
     }
@@ -668,7 +623,14 @@ class UpsolvingService {
     if (contestQuery && typeof contestQuery.lean === 'function') {
       contestQuery = contestQuery.lean();
     }
-    const contests = (await contestQuery) || [];
+    const rawContests = (await contestQuery) || [];
+    const contests = rawContests.filter((c) => {
+      if (!c || String(c._id) !== contestIdFilter) return false;
+      if (platform && platform !== 'all' && String(c.platform || '').toLowerCase() !== platform) {
+        return false;
+      }
+      return true;
+    });
 
     if (contests.length === 0) {
       return {
@@ -680,6 +642,33 @@ class UpsolvingService {
         hasPrevPage: false,
         hasNextPage: false,
       };
+    }
+
+    const activeHandle = await this._resolveActiveCodeforcesHandle(userId, options.activeHandle);
+    const matchFilter = {
+      ...this._buildSubmissionVisibilityMatch(userId, activeHandle),
+      contestId: contestIdFilter,
+    };
+
+    let subQuery = Submission.find(matchFilter);
+    if (subQuery && typeof subQuery.sort === 'function') {
+      subQuery = subQuery.sort({ timestamp: 1 });
+    }
+    if (subQuery && typeof subQuery.lean === 'function') {
+      subQuery = subQuery.lean();
+    }
+    const rawSubmissions = (await subQuery) || [];
+    const visibleSubmissions = this._filterSubmissionsByHandle(rawSubmissions, activeHandle).filter(
+      (sub) => sub && sub.contestId && String(sub.contestId) === contestIdFilter
+    );
+
+    const subsByContest = new Map();
+    for (const sub of visibleSubmissions) {
+      const cid = String(sub.contestId);
+      if (!subsByContest.has(cid)) {
+        subsByContest.set(cid, []);
+      }
+      subsByContest.get(cid).push(sub);
     }
 
     const matchedContestIds = contests.map((c) => c._id);
@@ -694,7 +683,7 @@ class UpsolvingService {
 
     const problemsByContest = new Map();
     for (const prob of allProblems) {
-      if (!prob || !prob.contestId) continue;
+      if (!prob || !prob.contestId || String(prob.contestId) !== contestIdFilter) continue;
       const cid = String(prob.contestId);
       if (!problemsByContest.has(cid)) {
         problemsByContest.set(cid, []);

@@ -142,9 +142,17 @@ describeMongo('Milestone 2 Track 6 MongoDB Integration: Upsolve Lifecycle, Recom
     expect(await Problem.countDocuments({ contestId: contestMongoId })).toBe(3);
     expect(await Submission.countDocuments({ userId: userA._id, contestId: contestMongoId })).toBe(2);
 
-    // Recommendations for User A: B (attempted unsolved) priority 1, then C (unattempted) priority 2; A excluded
-    const recRes1 = await request(app)
+    // Recommendations without contestId never fall back to global queue
+    const noContestRecs = await request(app)
       .get('/api/upsolve/recommendations?platform=codeforces&page=1&limit=10')
+      .set('Authorization', `Bearer ${tokenA}`);
+    expect(noContestRecs.status).toBe(200);
+    expect(noContestRecs.body.data.total).toBe(0);
+    expect(noContestRecs.body.data.recommendations).toEqual([]);
+
+    // Recommendations for User A scoped to contestMongoId: B (attempted unsolved) priority 1, then C (unattempted) priority 2; A excluded
+    const recRes1 = await request(app)
+      .get(`/api/upsolve/recommendations?platform=codeforces&contestId=${contestMongoId}&page=1&limit=10`)
       .set('Authorization', `Bearer ${tokenA}`);
     expect(recRes1.status).toBe(200);
     expect(recRes1.body.data.recommendations.map((r) => `${r.problemId}:${r.status}`)).toEqual([
@@ -163,7 +171,7 @@ describeMongo('Milestone 2 Track 6 MongoDB Integration: Upsolve Lifecycle, Recom
     expect(manualB[0].attributionSource).toBe('manual-override');
 
     const recResAfterSolve = await request(app)
-      .get('/api/upsolve/recommendations?platform=codeforces')
+      .get(`/api/upsolve/recommendations?platform=codeforces&contestId=${contestMongoId}`)
       .set('Authorization', `Bearer ${tokenA}`);
     expect(recResAfterSolve.body.data.recommendations.map((r) => r.problemId)).toEqual(['C']);
 
