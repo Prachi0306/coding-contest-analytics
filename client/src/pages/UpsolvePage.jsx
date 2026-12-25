@@ -41,8 +41,8 @@ export default function UpsolvePage() {
   const [listError, setListError] = useState('');
   const [togglingProblemKeys, setTogglingProblemKeys] = useState(() => new Set());
 
-  // Platform & Contest Selection
-  const [selectedPlatform, setSelectedPlatform] = useState('codeforces');
+  // Platform & Contest Selection (always fresh & unselected on page load/refresh)
+  const [selectedPlatform, setSelectedPlatform] = useState('');
   const [platformContests, setPlatformContests] = useState([]);
   const [loadingPlatformContests, setLoadingPlatformContests] = useState(false);
   const [platformContestsError, setPlatformContestsError] = useState('');
@@ -51,7 +51,7 @@ export default function UpsolvePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [syncError, setSyncError] = useState('');
 
-  // Recommended Unsolved Queue
+  // Contest-scoped Upsolve Queue
   const [recommendations, setRecommendations] = useState([]);
   const [recPagination, setRecPagination] = useState({
     page: 1,
@@ -61,7 +61,7 @@ export default function UpsolvePage() {
     hasPrevPage: false,
     hasNextPage: false,
   });
-  const [loadingRecs, setLoadingRecs] = useState(true);
+  const [loadingRecs, setLoadingRecs] = useState(false);
   const [recError, setRecError] = useState('');
   const [recPlatform, setRecPlatform] = useState('all');
   const [recStatus, setRecStatus] = useState('all');
@@ -79,12 +79,15 @@ export default function UpsolvePage() {
   const togglingInFlightRef = useRef(new Set());
   const syncingRef = useRef(false);
   const syncSeqRef = useRef(0);
+  const statsSeqRef = useRef(0);
   const platformEpochRef = useRef(0);
-  const selectedPlatformRef = useRef('codeforces');
+  const contestEpochRef = useRef(0);
+  const selectedPlatformRef = useRef('');
   const contestsRef = useRef([]);
   const skipNextRecEffectRef = useRef(false);
   const selectedContestRef = useRef(null);
   const latestRecQueryRef = useRef({
+    contestId: null,
     platform: 'all',
     status: 'all',
     difficulty: '',
@@ -104,6 +107,7 @@ export default function UpsolvePage() {
   contestsRef.current = contests;
   selectedContestRef.current = selectedContest;
   latestRecQueryRef.current = {
+    contestId: selectedContest,
     platform: recPlatform,
     status: recStatus,
     difficulty: recDifficulty,
@@ -112,7 +116,29 @@ export default function UpsolvePage() {
     page: recPage,
   };
 
+  const resetQueueState = useCallback(() => {
+    recSeqRef.current += 1;
+    setRecommendations([]);
+    setRecError('');
+    setLoadingRecs(false);
+    setRecPagination({
+      page: 1,
+      limit: REC_PAGE_LIMIT,
+      total: 0,
+      totalPages: 1,
+      hasPrevPage: false,
+      hasNextPage: false,
+    });
+  }, []);
+
   const fetchContestsForPlatform = useCallback(async (plat) => {
+    if (!plat) {
+      platformContestSeqRef.current += 1;
+      setPlatformContests([]);
+      setPlatformContestsError('');
+      setLoadingPlatformContests(false);
+      return;
+    }
     const reqSeq = ++platformContestSeqRef.current;
     setLoadingPlatformContests(true);
     setPlatformContestsError('');
@@ -132,17 +158,20 @@ export default function UpsolvePage() {
     }
   }, []);
 
-  useEffect(() => {
-    fetchContestsForPlatform('codeforces');
-  }, [fetchContestsForPlatform]);
-
   const fetchRecommendations = useCallback(async (queryObj) => {
+    const targetContestId = queryObj?.contestId;
+    if (!targetContestId) {
+      resetQueueState();
+      return;
+    }
     const reqSeq = ++recSeqRef.current;
+    const capturedContestEpoch = contestEpochRef.current;
     setLoadingRecs(true);
     setRecError('');
     try {
       const params = {
-        platform: queryObj.platform,
+        contestId: targetContestId,
+        platform: queryObj.platform || 'all',
         status: queryObj.status,
         sortBy: queryObj.sortBy,
         page: queryObj.page,
@@ -152,7 +181,14 @@ export default function UpsolvePage() {
       if (queryObj.search) params.search = queryObj.search;
 
       const res = await upsolveAPI.getRecommendations(params);
-      if (!mountedRef.current || reqSeq !== recSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        reqSeq !== recSeqRef.current ||
+        capturedContestEpoch !== contestEpochRef.current ||
+        String(selectedContestRef.current || '') !== String(targetContestId)
+      ) {
+        return;
+      }
       const data = res?.data || {};
       setRecommendations(Array.isArray(data.recommendations) ? data.recommendations : []);
       setRecPagination({
@@ -164,22 +200,39 @@ export default function UpsolvePage() {
         hasNextPage: Boolean(data.hasNextPage),
       });
     } catch (err) {
-      if (!mountedRef.current || reqSeq !== recSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        reqSeq !== recSeqRef.current ||
+        capturedContestEpoch !== contestEpochRef.current ||
+        String(selectedContestRef.current || '') !== String(targetContestId)
+      ) {
+        return;
+      }
       setRecommendations([]);
       setRecError(err?.message || 'Failed to load upsolve recommendations.');
     } finally {
-      if (mountedRef.current && reqSeq === recSeqRef.current) {
+      if (
+        mountedRef.current &&
+        reqSeq === recSeqRef.current &&
+        capturedContestEpoch === contestEpochRef.current &&
+        String(selectedContestRef.current || '') === String(targetContestId)
+      ) {
         setLoadingRecs(false);
       }
     }
-  }, []);
+  }, [resetQueueState]);
 
   useEffect(() => {
     if (skipNextRecEffectRef.current) {
       skipNextRecEffectRef.current = false;
       return;
     }
+    if (!selectedContest) {
+      resetQueueState();
+      return;
+    }
     fetchRecommendations({
+      contestId: selectedContest,
       platform: recPlatform,
       status: recStatus,
       difficulty: recDifficulty,
@@ -187,7 +240,7 @@ export default function UpsolvePage() {
       search: recAppliedSearch,
       page: recPage,
     });
-  }, [recPlatform, recStatus, recDifficulty, recSortBy, recAppliedSearch, recPage, fetchRecommendations]);
+  }, [selectedContest, recPlatform, recStatus, recDifficulty, recSortBy, recAppliedSearch, recPage, fetchRecommendations, resetQueueState]);
 
   const handleSelectContest = useCallback(async (contestId, options = {}) => {
     if (!contestId) return;
@@ -198,6 +251,10 @@ export default function UpsolvePage() {
     } = options;
     const reqSeq = ++listSeqRef.current;
     const isSwitchingContest = String(selectedContestRef.current || '') !== String(contestId);
+    if (!preserveWhileLoading || isSwitchingContest) {
+      contestEpochRef.current += 1;
+    }
+    const capturedContestEpoch = contestEpochRef.current;
 
     setSelectedContest(contestId);
     selectedContestRef.current = contestId;
@@ -206,43 +263,65 @@ export default function UpsolvePage() {
       setLoadingProblems(true);
       if (isSwitchingContest) {
         setUpsolveData(null);
+        resetQueueState();
       }
     }
 
-    if (userInitiated && contestPlatform) {
-      const normalizedPlat = String(contestPlatform).trim().toLowerCase();
-      if (normalizedPlat) {
-        if (latestRecQueryRef.current.platform !== normalizedPlat || latestRecQueryRef.current.page !== 1) {
-          setRecPlatform(normalizedPlat);
-          setRecPage(1);
-        }
-        if (normalizedPlat !== selectedPlatformRef.current) {
-          platformEpochRef.current += 1;
-          selectedPlatformRef.current = normalizedPlat;
-          setSelectedPlatform(normalizedPlat);
-          setSelectedContestToSync('');
-          setSearchQuery('');
-          setSyncError('');
-          setPlatformContests([]);
-          fetchContestsForPlatform(normalizedPlat);
-        }
+    const inferredPlatform =
+      contestPlatform ||
+      (contestsRef.current || []).find((c) => String(c._id) === String(contestId))?.platform ||
+      '';
+    const normalizedPlat = String(inferredPlatform).trim().toLowerCase();
+
+    if (normalizedPlat) {
+      if (latestRecQueryRef.current.platform !== normalizedPlat || latestRecQueryRef.current.page !== 1) {
+        setRecPlatform(normalizedPlat);
+        setRecPage(1);
+      }
+      if (userInitiated && normalizedPlat !== selectedPlatformRef.current) {
+        platformEpochRef.current += 1;
+        selectedPlatformRef.current = normalizedPlat;
+        setSelectedPlatform(normalizedPlat);
+        setSelectedContestToSync('');
+        setSearchQuery('');
+        setSyncError('');
+        setPlatformContests([]);
+        fetchContestsForPlatform(normalizedPlat);
       }
     }
 
     try {
       const res = await upsolveAPI.getUpsolveList(contestId);
-      if (!mountedRef.current || reqSeq !== listSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        reqSeq !== listSeqRef.current ||
+        capturedContestEpoch !== contestEpochRef.current ||
+        String(selectedContestRef.current || '') !== String(contestId)
+      ) {
+        return;
+      }
       setUpsolveData(res?.data || null);
     } catch (err) {
-      if (!mountedRef.current || reqSeq !== listSeqRef.current) return;
+      if (
+        !mountedRef.current ||
+        reqSeq !== listSeqRef.current ||
+        capturedContestEpoch !== contestEpochRef.current ||
+        String(selectedContestRef.current || '') !== String(contestId)
+      ) {
+        return;
+      }
       setUpsolveData(null);
       setListError(err?.message || 'Failed to load contest problem list.');
     } finally {
-      if (mountedRef.current && reqSeq === listSeqRef.current) {
+      if (
+        mountedRef.current &&
+        reqSeq === listSeqRef.current &&
+        capturedContestEpoch === contestEpochRef.current
+      ) {
         setLoadingProblems(false);
       }
     }
-  }, [fetchContestsForPlatform]);
+  }, [fetchContestsForPlatform, resetQueueState]);
 
   const fetchInitial = useCallback(async () => {
     const reqSeq = ++initialSeqRef.current;
@@ -257,15 +336,10 @@ export default function UpsolvePage() {
 
       const fetchedContests = contestsRes?.data?.contests || [];
       setContests(fetchedContests);
+      contestsRef.current = fetchedContests;
       setStats(statsRes?.data || null);
       setHasLoadedInitial(true);
-
-      if (fetchedContests.length > 0) {
-        await handleSelectContest(fetchedContests[0]._id);
-      } else {
-        setSelectedContest(null);
-        setUpsolveData(null);
-      }
+      // Fresh state on load/refresh: never preselect a contest or trigger a global queue fetch
     } catch (err) {
       if (!mountedRef.current || reqSeq !== initialSeqRef.current) return;
       setInitialError(err?.message || 'Failed to load upsolve tracker.');
@@ -274,16 +348,18 @@ export default function UpsolvePage() {
         setLoading(false);
       }
     }
-  }, [handleSelectContest]);
+  }, []);
 
   useEffect(() => {
     fetchInitial();
   }, [fetchInitial]);
 
   const handlePlatformChange = (newPlatform) => {
-    if (!newPlatform || newPlatform === selectedPlatformRef.current) return;
-    const normalizedPlat = String(newPlatform).trim().toLowerCase();
+    const normalizedPlat = typeof newPlatform === 'string' ? newPlatform.trim().toLowerCase() : '';
+    if (!normalizedPlat || normalizedPlat === selectedPlatformRef.current) return;
+
     platformEpochRef.current += 1;
+    contestEpochRef.current += 1;
     listSeqRef.current += 1;
     selectedPlatformRef.current = normalizedPlat;
 
@@ -294,37 +370,61 @@ export default function UpsolvePage() {
     setListError('');
     setPlatformContests([]);
 
-    // Sync Upsolve Queue filter to the newly selected platform so unrelated platform questions are not mixed in
+    // Immediately clear previous contest analysis and queue so stale problems never stay visible
+    selectedContestRef.current = null;
+    setSelectedContest(null);
+    setUpsolveData(null);
+    setLoadingProblems(false);
+    resetQueueState();
     setRecPlatform(normalizedPlat);
     setRecPage(1);
-
-    const matchingContest = (contestsRef.current || []).find(
-      (c) => String(c.platform || '').toLowerCase() === normalizedPlat
-    );
-    if (matchingContest?._id) {
-      handleSelectContest(matchingContest._id);
-    } else {
-      selectedContestRef.current = null;
-      setSelectedContest(null);
-      setUpsolveData(null);
-      setLoadingProblems(false);
-    }
 
     fetchContestsForPlatform(normalizedPlat);
   };
 
+  const handleContestDropdownChange = (extContestId) => {
+    const nextExternalId = typeof extContestId === 'string' ? extContestId.trim() : '';
+    setSelectedContestToSync(nextExternalId);
+    setSyncError('');
+    setListError('');
+
+    const currentPlat = String(selectedPlatformRef.current || '').toLowerCase();
+    const matchedTracked = (contestsRef.current || []).find(
+      (c) =>
+        String(c.platform || '').toLowerCase() === currentPlat &&
+        String(c.contestId) === nextExternalId
+    );
+
+    if (matchedTracked?._id) {
+      handleSelectContest(matchedTracked._id, {
+        userInitiated: true,
+        contestPlatform: currentPlat,
+      });
+      return;
+    }
+
+    contestEpochRef.current += 1;
+    listSeqRef.current += 1;
+    selectedContestRef.current = null;
+    setSelectedContest(null);
+    setUpsolveData(null);
+    setLoadingProblems(false);
+    resetQueueState();
+  };
+
   const handleSyncContest = async () => {
-    if (!selectedContestToSync || syncingRef.current || syncingContest) return;
+    if (!selectedPlatformRef.current || !selectedContestToSync || syncingRef.current || syncingContest) return;
     syncingRef.current = true;
     const syncSeq = ++syncSeqRef.current;
-    const targetPlatform = String(selectedPlatformRef.current || 'codeforces').toLowerCase();
+    const targetPlatform = String(selectedPlatformRef.current).toLowerCase();
     const targetExternalId = selectedContestToSync;
-    const capturedEpoch = platformEpochRef.current;
+    const capturedPlatformEpoch = platformEpochRef.current;
 
     setSyncingContest(true);
     setSyncError('');
-    if (upsolveData && String(upsolveData?.contest?.platform || '').toLowerCase() !== targetPlatform) {
+    if (upsolveData && String(upsolveData?.contest?.contestId || '') !== String(targetExternalId)) {
       setUpsolveData(null);
+      resetQueueState();
     }
 
     try {
@@ -349,44 +449,58 @@ export default function UpsolvePage() {
       contestsRef.current = newContests;
       setStats(statsRes?.data || null);
 
-      if (platformEpochRef.current === capturedEpoch) {
-        const nextTargetId =
-          syncedContestId ||
-          newContests.find((c) => String(c.platform || '').toLowerCase() === targetPlatform)?._id ||
-          (newContests.length > 0 ? newContests[0]._id : null);
+      if (platformEpochRef.current !== capturedPlatformEpoch) {
+        return;
+      }
 
-        const recQueryChanged =
+      const nextTargetId =
+        syncedContestId ||
+        newContests.find(
+          (c) =>
+            String(c.platform || '').toLowerCase() === targetPlatform &&
+            String(c.contestId) === String(targetExternalId)
+        )?._id ||
+        null;
+
+      if (nextTargetId) {
+        const sameContest = String(selectedContestRef.current || '') === String(nextTargetId);
+        const recWillTriggerViaEffect =
+          !sameContest ||
           latestRecQueryRef.current.platform !== targetPlatform ||
           latestRecQueryRef.current.page !== 1;
-        if (recQueryChanged) {
-          skipNextRecEffectRef.current = true;
-          setRecPlatform(targetPlatform);
-          setRecPage(1);
-        }
+
         const targetRecQuery = {
           ...latestRecQueryRef.current,
+          contestId: nextTargetId,
           platform: targetPlatform,
           page: 1,
         };
+        if (recWillTriggerViaEffect) {
+          skipNextRecEffectRef.current = true;
+        }
+        setRecPlatform(targetPlatform);
+        setRecPage(1);
         latestRecQueryRef.current = targetRecQuery;
 
-        await Promise.all([
-          nextTargetId ? handleSelectContest(nextTargetId) : Promise.resolve(),
-          fetchRecommendations(targetRecQuery),
-        ]);
-
-        if (!mountedRef.current || syncSeq !== syncSeqRef.current) return;
-        setSelectedContestToSync('');
-        setSearchQuery('');
+        await handleSelectContest(nextTargetId, { contestPlatform: targetPlatform });
+        if (!mountedRef.current || syncSeq !== syncSeqRef.current || platformEpochRef.current !== capturedPlatformEpoch) {
+          return;
+        }
+        await fetchRecommendations(targetRecQuery);
       }
 
+      if (!mountedRef.current || syncSeq !== syncSeqRef.current || platformEpochRef.current !== capturedPlatformEpoch) {
+        return;
+      }
       if (syncWarning) {
         toast.info(syncWarning);
       } else {
         toast.success('Contest problems synced to your upsolve tracker.');
       }
     } catch (err) {
-      if (!mountedRef.current || syncSeq !== syncSeqRef.current) return;
+      if (!mountedRef.current || syncSeq !== syncSeqRef.current || platformEpochRef.current !== capturedPlatformEpoch) {
+        return;
+      }
       const msg = err?.message || 'Failed to sync contest problems';
       setSyncError(msg);
       toast.error(msg);
@@ -406,6 +520,9 @@ export default function UpsolvePage() {
     const toggleKey = `${String(targetContestId)}:${String(problemId)}`;
     if (togglingInFlightRef.current.has(toggleKey)) return;
 
+    const capturedContestId = String(targetContestId);
+    const capturedContestEpoch = contestEpochRef.current;
+    const statsSeq = ++statsSeqRef.current;
     const newStatus = currentStatus === 'solved' ? 'unsolved' : 'solved';
     togglingInFlightRef.current.add(toggleKey);
     setTogglingProblemKeys((prev) => {
@@ -421,18 +538,24 @@ export default function UpsolvePage() {
       });
       if (!mountedRef.current) return;
 
+      const isStillSameContest =
+        String(selectedContestRef.current || '') === capturedContestId &&
+        contestEpochRef.current === capturedContestEpoch;
+
       const refreshes = [
         upsolveAPI.getStats(),
         upsolveAPI.getContests(),
-        fetchRecommendations(latestRecQueryRef.current),
       ];
-      if (String(selectedContestRef.current) === String(targetContestId)) {
-        refreshes.push(handleSelectContest(targetContestId, { preserveWhileLoading: true }));
+      if (isStillSameContest) {
+        refreshes.push(
+          fetchRecommendations({ ...latestRecQueryRef.current, contestId: targetContestId }),
+          handleSelectContest(targetContestId, { preserveWhileLoading: true })
+        );
       }
 
       const [statsRes, contestsRes] = await Promise.all(refreshes);
       if (!mountedRef.current) return;
-      if (statsRes?.data) {
+      if (statsRes?.data && statsSeq === statsSeqRef.current) {
         setStats(statsRes.data);
       }
       if (contestsRes?.data?.contests) {
@@ -463,19 +586,24 @@ export default function UpsolvePage() {
 
   const handleRecSearch = (e) => {
     e.preventDefault();
+    if (!selectedContestRef.current) return;
     const trimmed = recSearchInput.trim();
     if (trimmed !== recAppliedSearch || recPage !== 1) {
       setRecAppliedSearch(trimmed);
       setRecPage(1);
       return;
     }
-    fetchRecommendations({ ...latestRecQueryRef.current, search: trimmed, page: 1 });
+    fetchRecommendations({
+      ...latestRecQueryRef.current,
+      contestId: selectedContestRef.current,
+      search: trimmed,
+      page: 1,
+    });
   };
 
   const handleClearRecSearch = () => {
     setRecSearchInput('');
-    if (recAppliedSearch !== '' || recPage !== 1 || recDifficulty !== '' || recStatus !== 'all' || recPlatform !== 'all') {
-      setRecPlatform('all');
+    if (recAppliedSearch !== '' || recPage !== 1 || recDifficulty !== '' || recStatus !== 'all') {
       setRecStatus('all');
       setRecDifficulty('');
       setRecAppliedSearch('');
@@ -589,6 +717,7 @@ export default function UpsolvePage() {
                     aria-label="Select platform for upsolve"
                     value={selectedPlatform}
                     onChange={handlePlatformChange}
+                    placeholder="Select platform..."
                     options={UPSOLVE_PLATFORMS.map((p) => ({
                       value: p.key,
                       label: p.label,
@@ -605,20 +734,23 @@ export default function UpsolvePage() {
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="upsolve-filter-input"
+                    disabled={!selectedPlatform}
                   />
 
                   <CustomDropdown
                     id="upsolve-contest-select"
                     aria-label="Select contest to analyze"
                     value={selectedContestToSync}
-                    onChange={(val) => setSelectedContestToSync(val)}
+                    onChange={handleContestDropdownChange}
                     disabled={!selectedPlatform || loadingPlatformContests || filteredContests.length === 0}
                     placeholder={
-                      loadingPlatformContests
-                        ? 'Loading contests...'
-                        : filteredContests.length === 0
-                          ? `No ${activePlatformLabel} contests found`
-                          : `Select ${activePlatformLabel} contest...`
+                      !selectedPlatform
+                        ? 'Select a platform first...'
+                        : loadingPlatformContests
+                          ? 'Loading contests...'
+                          : filteredContests.length === 0
+                            ? `No ${activePlatformLabel} contests found`
+                            : `Select ${activePlatformLabel} contest...`
                     }
                     options={filteredContests}
                     minWidth="250px"
@@ -632,7 +764,7 @@ export default function UpsolvePage() {
                     className="upsolve-sync-btn"
                     onClick={handleSyncContest}
                     loading={syncingContest}
-                    disabled={!selectedContestToSync || syncingContest}
+                    disabled={!selectedPlatform || !selectedContestToSync || syncingContest}
                   >
                     {syncingContest ? 'Syncing...' : '🔄 Sync'}
                   </Button>
@@ -684,12 +816,21 @@ export default function UpsolvePage() {
                       Upsolve Queue
                     </h2>
                     <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                      Unsolved problems prioritized from contests with verified submission history.
+                      Unsolved problems from the currently selected contest.
                     </p>
                   </div>
-                  <Badge variant="info">{recPagination.total} queued</Badge>
+                  <Badge variant="info">{selectedContest ? recPagination.total : 0} queued</Badge>
                 </div>
 
+                {!selectedContest ? (
+                  <EmptyState
+                    compact
+                    icon="🧩"
+                    title="No contest selected"
+                    description="Select a platform and contest to view upsolve problems."
+                  />
+                ) : (
+                  <>
                 <form
                   onSubmit={handleRecSearch}
                   className="search-box"
@@ -757,7 +898,7 @@ export default function UpsolvePage() {
                   <Button type="submit" variant="primary" size="sm">
                     Search
                   </Button>
-                  {(recSearchInput || recAppliedSearch || recDifficulty || recStatus !== 'all' || recPlatform !== 'all') && (
+                  {(recSearchInput || recAppliedSearch || recDifficulty || recStatus !== 'all') && (
                     <Button type="button" variant="secondary" size="sm" onClick={handleClearRecSearch}>
                       Clear
                     </Button>
@@ -798,7 +939,7 @@ export default function UpsolvePage() {
                           ? 'Automated submission history is unavailable for this platform. Problems you manually mark as unsolved will appear here.'
                           : recAppliedSearch || recDifficulty || recStatus !== 'all' || recPlatform !== 'all'
                             ? 'Try adjusting your filters or search query.'
-                            : 'All problems with verified submission history are solved, or sync a past Codeforces contest above.'
+                            : 'All problems with verified submission history in this contest are solved.'
                       }
                     />
                   )
@@ -895,6 +1036,8 @@ export default function UpsolvePage() {
                         </Button>
                       </div>
                     )}
+                  </>
+                )}
                   </>
                 )}
               </Card>
@@ -1130,12 +1273,16 @@ export default function UpsolvePage() {
                 )}
               </div>
             ) : selectedContest ? (
-              <EmptyState icon="📋" title="Select a contest to view problems" />
+              <EmptyState
+                icon="📋"
+                title="No problems loaded"
+                description="Click Sync above or select another contest to view upsolve problems."
+              />
             ) : (
               <EmptyState
                 icon="🧩"
-                title="No tracked contests yet"
-                description="Select a past contest above and click Sync to review problems and track your upsolving."
+                title="Select a platform and contest"
+                description="Select a platform and contest to view upsolve problems."
               />
             )}
           </>

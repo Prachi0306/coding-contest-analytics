@@ -263,23 +263,45 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
         }),
       });
 
-      const allRecs = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+      // No contestId selected -> returns empty without global fallback
+      const emptyGlobal = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
         activeHandle: 'alice_cf',
         page: 1,
         limit: 10,
       });
-      // Attempted unsolved (B, Q1) come first, followed by CF unattempted (C, D). A (solved) and Q2 (unknown LC) excluded!
-      expect(allRecs.total).toBe(4);
-      expect(allRecs.recommendations.map((r) => `${r.problemId}:${r.status}`)).toEqual([
-        'Q1:unsolved',
+      expect(emptyGlobal.total).toBe(0);
+      expect(emptyGlobal.recommendations).toEqual([]);
+
+      // Contest-scoped CF recommendations: B (unsolved) then C, D (unattempted); A (solved) and LC Q1 excluded
+      const cfRecs = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        contestId: cf1._id,
+        platform: 'codeforces',
+        page: 1,
+        limit: 10,
+      });
+      expect(cfRecs.total).toBe(3);
+      expect(cfRecs.recommendations.map((r) => `${r.problemId}:${r.status}`)).toEqual([
         'B:unsolved',
         'C:unattempted',
         'D:unattempted',
       ]);
 
-      // Difficulty + search filter + pagination
+      // Contest-scoped LC recommendations: only Q1 (MANUAL_UNSOLVED), Q2 (unknown) excluded
+      const lcRecs = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+        activeHandle: 'alice_cf',
+        contestId: lc1._id,
+        platform: 'leetcode',
+        page: 1,
+        limit: 10,
+      });
+      expect(lcRecs.total).toBe(1);
+      expect(lcRecs.recommendations.map((r) => `${r.problemId}:${r.status}`)).toEqual(['Q1:unsolved']);
+
+      // Difficulty + search filter + pagination on CF contest
       const hardRecs = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
         activeHandle: 'alice_cf',
+        contestId: cf1._id,
         platform: 'codeforces',
         difficulty: 'hard',
         search: 'dp',
@@ -289,13 +311,14 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       expect(hardRecs.total).toBe(1);
       expect(hardRecs.recommendations[0].problemId).toBe('C');
 
-      // Paginated page 2 slice
+      // Paginated page 2 slice on CF contest
       const p2 = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
         activeHandle: 'alice_cf',
+        contestId: cf1._id,
         page: 2,
         limit: 2,
       });
-      expect(p2.recommendations.map((r) => r.problemId)).toEqual(['C', 'D']);
+      expect(p2.recommendations.map((r) => r.problemId)).toEqual(['D']);
     });
 
     it('enforces Joi validation, user isolation against spoofed params, and clears user cache on mutations', async () => {
@@ -554,7 +577,7 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       const recMock = jest.fn((params) => {
         let resolve;
         const p = new Promise((res) => { resolve = res; });
-        recDeferreds[`${params.platform}:${params.difficulty || ''}:${params.page}`] = { resolve };
+        recDeferreds[`${params.contestId}:${params.platform}:${params.page}`] = { resolve };
         return p;
       });
 
@@ -587,34 +610,34 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       });
       await h.flushMicrotasks();
 
-      // Switch recommendation platform while initial rec query is still pending
-      h.findAll((n) => n.id === 'upsolve-rec-platform')[0].onChange('codeforces');
-      await h.flushMicrotasks();
+      // Fresh load: no contest selected and ZERO global recommendations calls
+      expect(h.getStateSnapshot().selectedContest).toBeNull();
+      expect(recMock).not.toHaveBeenCalled();
 
-      // Resolve newer codeforces rec first, then stale 'all' rec -> newer wins!
-      recDeferreds['codeforces::1'].resolve({
-        data: {
-          recommendations: [{ contestId: 'c1', externalContestId: '2050', platform: 'codeforces', problemId: 'C', index: 'C', name: 'Fresh CF Rec', status: 'unattempted' }],
-          total: 1,
-          page: 1,
-          totalPages: 1,
-        },
-      });
-      recDeferreds['all::1'].resolve({
-        data: {
-          recommendations: [{ contestId: 'c_stale', platform: 'codechef', problemId: 'OLD', name: 'Stale CC Rec', status: 'unsolved' }],
-          total: 1,
-          page: 1,
-          totalPages: 1,
-        },
-      });
+      // Select CF contest c1 while keeping its list/queue pending
+      h.findAll((n) => n.role === 'tab' && JSON.stringify(n.children).includes('CF 2050'))[0].onClick();
       await h.flushMicrotasks();
-      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Fresh CF Rec');
-      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).not.toContain('Stale CC Rec');
+      expect(recDeferreds['c1:codeforces:1']).toBeDefined();
 
-      // Switch to contest tab c2 while c1 is pending; resolve c2 first then c1 -> c2 stays active!
+      // Switch to contest tab c2 while c1 is still pending; resolve c2 first then stale c1 -> c2 stays active!
       h.findAll((n) => n.role === 'tab' && JSON.stringify(n.children).includes('LC 430'))[0].onClick();
       await h.flushMicrotasks();
+      recDeferreds['c2:leetcode:1'].resolve({
+        data: {
+          recommendations: [{ contestId: 'c2', externalContestId: 'weekly-430', platform: 'leetcode', problemId: 'Q1', index: 'Q1', name: 'Fresh LC Rec', status: 'unsolved' }],
+          total: 1,
+          page: 1,
+          totalPages: 1,
+        },
+      });
+      recDeferreds['c1:codeforces:1'].resolve({
+        data: {
+          recommendations: [{ contestId: 'c1', externalContestId: '2050', platform: 'codeforces', problemId: 'A', index: 'A', name: 'Stale CF Rec', status: 'unsolved' }],
+          total: 1,
+          page: 1,
+          totalPages: 1,
+        },
+      });
       listDeferreds.c2.resolve({
         data: {
           available: true,
@@ -640,8 +663,10 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       await h.flushMicrotasks();
       expect(h.getStateSnapshot().selectedContest).toBe('c2');
       expect(h.getStateSnapshot().upsolveData.unknownStatus[0].name).toBe('LC Unknown Problem');
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Fresh LC Rec');
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).not.toContain('Stale CF Rec');
 
-      // Duplicate toggle clicks on Q1 fire only ONE API call until resolved
+      // Duplicate toggle clicks on Q1 fire only ONE API call until resolved; if switched away before toggle resolves, old contest doesn't overwrite new!
       const toggleBtn = h.findAll((n) => n['aria-label'] === 'Mark Solved for LC Unknown Problem')[0];
       toggleBtn.onClick();
       toggleBtn.onClick();
@@ -650,23 +675,19 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
 
       resolveToggle({ data: { submission: { verdict: 'OK' } } });
       await h.flushMicrotasks();
-      // Resolve follow-up refreshes triggered after toggle
-      const latestRecCalls = Object.keys(recDeferreds);
-      recDeferreds[latestRecCalls[latestRecCalls.length - 1]].resolve({
+      recDeferreds['c2:leetcode:1'].resolve({
         data: { recommendations: [], total: 0, page: 1, totalPages: 1 },
       });
-      if (listMock.mock.calls.length >= 3) {
-        listDeferreds.c2.resolve({
-          data: {
-            available: true,
-            submissionHistoryAvailable: false,
-            contest: { _id: 'c2', name: 'LC 430', platform: 'leetcode' },
-            totalProblems: 1,
-            upsolvedAfter: [{ problemId: 'Q1', index: 'Q1', name: 'LC Unknown Problem' }],
-            unknownStatus: [],
-          },
-        });
-      }
+      listDeferreds.c2.resolve({
+        data: {
+          available: true,
+          submissionHistoryAvailable: false,
+          contest: { _id: 'c2', name: 'LC 430', platform: 'leetcode' },
+          totalProblems: 1,
+          upsolvedAfter: [{ problemId: 'Q1', index: 'Q1', name: 'LC Unknown Problem' }],
+          unknownStatus: [],
+        },
+      });
       await h.flushMicrotasks();
       expect(h.toast.success).toHaveBeenCalledWith('Marked problem Q1 as solved.');
       h.unmount();
@@ -682,7 +703,7 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       await h.flushMicrotasks();
 
       expect(h.getStateSnapshot().initialError).toBe('Upsolve API unavailable');
-      expect(h.findAll((n) => n.title === 'No tracked contests yet')).toHaveLength(0);
+      expect(h.findAll((n) => n.title === 'Select a platform and contest')).toHaveLength(0);
       h.unmount();
     });
 
@@ -720,11 +741,19 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
         });
 
       const h = mountUpsolvePage({
-        getContestsImpl: jest.fn().mockResolvedValue({ data: { contests: [] } }),
-        getStatsImpl: jest.fn().mockResolvedValue({ data: { totalContests: 0, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 0 } }),
-        getUpsolveListImpl: jest.fn(),
+        getContestsImpl: jest.fn().mockResolvedValue({
+          data: { contests: [{ _id: 'c1', contestId: '2050', name: 'CF 2050', platform: 'codeforces' }] },
+        }),
+        getStatsImpl: jest.fn().mockResolvedValue({ data: { totalContests: 1, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 1 } }),
+        getUpsolveListImpl: jest.fn().mockResolvedValue({
+          data: { available: true, contest: { _id: 'c1', contestId: '2050', name: 'CF 2050', platform: 'codeforces' }, totalProblems: 1, unsolved: [] },
+        }),
         getRecommendationsImpl: recMock,
       });
+      await h.flushMicrotasks();
+
+      // Select c1 to load recommendations
+      h.findAll((n) => n.role === 'tab' && JSON.stringify(n.children).includes('CF 2050'))[0].onClick();
       await h.flushMicrotasks();
 
       // Advance to page 2 -> backend returns shrunk totalPages=1 -> displays Page out of range with Go to Page 1
@@ -736,7 +765,7 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       const outOfRangeCard = h.findAll((n) => n.title === 'Page out of range')[0];
       outOfRangeCard.action.props.onClick();
       await h.flushMicrotasks();
-      expect(recMock).toHaveBeenLastCalledWith(expect.objectContaining({ page: 1 }));
+      expect(recMock).toHaveBeenLastCalledWith(expect.objectContaining({ contestId: 'c1', page: 1 }));
       expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Back On Page1');
       h.unmount();
     });
@@ -783,8 +812,8 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       });
       await h.flushMicrotasks();
 
-      const contestSelect = h.findAll((n) => n.id === 'upsolve-contest-select')[0];
-      contestSelect.onChange('507f1f77bcf86cd799439177');
+      // Click the LC contest tab to view its problem list
+      h.findAll((n) => n.role === 'tab' && JSON.stringify(n.children).includes('Weekly Contest 420'))[0].onClick();
       await h.flushMicrotasks();
 
       const cardText = JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0]);
@@ -797,19 +826,20 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       h.unmount();
     });
 
-    it('UpsolvePage filters queue on CF -> LeetCode -> CodeChef switch, prevents stale overwrite during mid-sync switch, and updates counts on Sync and Mark Solved/Unsolved', async () => {
-      const cfContest = { _id: 'cf_1', contestId: '2050', name: 'CF 2050', platform: 'codeforces', startTime: '2026-10-01T10:00:00Z', duration: 7200 };
+    it('UpsolvePage starts fresh on every load/refresh, enforces contest-scoped queues across CF -> LC -> CC and same-platform switches, and blocks stale delayed toggles/syncs', async () => {
+      const cfContestA = { _id: 'cf_a', contestId: '2050', name: 'CF 2050', platform: 'codeforces', startTime: '2026-10-01T10:00:00Z', duration: 7200 };
+      const cfContestB = { _id: 'cf_b', contestId: '2051', name: 'CF 2051', platform: 'codeforces', startTime: '2026-10-02T10:00:00Z', duration: 7200 };
       const lcContest = { _id: 'lc_1', contestId: 'weekly-contest-420', name: 'Weekly Contest 420', platform: 'leetcode', startTime: '2026-10-08T02:30:00Z', duration: 5400 };
       const ccContest = { _id: 'cc_1', contestId: 'START270', name: 'Starters 270', platform: 'codechef', startTime: '2026-10-14T14:30:00Z', duration: 7200 };
 
       let solveState = 'unattempted';
-      let statsState = { totalContests: 1, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 1 };
+      let statsState = { totalContests: 2, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 1 };
 
       const getRecMock = jest.fn(async (params) => {
-        if (params.platform === 'leetcode') {
-          return { data: { recommendations: [], total: 0, page: 1, limit: 10, totalPages: 1, hasNextPage: false } };
+        if (!params.contestId) {
+          throw new Error('Must never call getRecommendations without contestId');
         }
-        if (params.platform === 'codechef') {
+        if (params.contestId === ccContest._id) {
           return {
             data: {
               recommendations: solveState === 'unsolved'
@@ -823,16 +853,19 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
             },
           };
         }
-        return {
-          data: {
-            recommendations: [{ contestId: cfContest._id, externalContestId: '2050', platform: 'codeforces', contestName: 'CF 2050', problemId: 'B', index: 'B', name: 'CF Queue Item', status: 'unsolved' }],
-            total: 1,
-            page: 1,
-            limit: 10,
-            totalPages: 1,
-            hasNextPage: false,
-          },
-        };
+        if (params.contestId === cfContestA._id) {
+          return {
+            data: {
+              recommendations: [{ contestId: cfContestA._id, externalContestId: '2050', platform: 'codeforces', contestName: 'CF 2050', problemId: 'B', index: 'B', name: 'CF 2050 Queue Item', status: 'unsolved' }],
+              total: 1,
+              page: 1,
+              limit: 10,
+              totalPages: 1,
+              hasNextPage: false,
+            },
+          };
+        }
+        return { data: { recommendations: [], total: 0, page: 1, limit: 10, totalPages: 1, hasNextPage: false } };
       });
 
       const getListMock = jest.fn(async (cid) => {
@@ -853,20 +886,50 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
             },
           };
         }
+        if (cid === lcContest._id) {
+          return {
+            data: {
+              available: true,
+              submissionHistoryAvailable: false,
+              submissionHistoryReason: 'LeetCode history unavailable',
+              contest: lcContest,
+              totalProblems: 1,
+              totalAttempts: 0,
+              solvedDuringContest: [],
+              upsolvedAfter: [],
+              unsolved: [],
+              unattempted: [],
+              unknownStatus: [{ problemId: 'Q1', index: 'Q1', name: 'LC Only Problem', status: 'unknown' }],
+            },
+          };
+        }
         return {
           data: {
             available: true,
             submissionHistoryAvailable: true,
-            contest: cfContest,
+            contest: cid === cfContestB._id ? cfContestB : cfContestA,
             totalProblems: 1,
             totalAttempts: 1,
             solvedDuringContest: [],
             upsolvedAfter: [],
-            unsolved: [{ problemId: 'B', index: 'B', name: 'CF Analysis Item', status: 'unsolved' }],
+            unsolved: [{ problemId: 'B', index: 'B', name: cid === cfContestB._id ? 'CF 2051 Only Item' : 'CF 2050 Analysis Item', status: 'unsolved' }],
             unattempted: [],
             unknownStatus: [],
           },
         };
+      });
+
+      const getPublicContestsMock = jest.fn(async ({ platform }) => {
+        if (platform === 'codeforces') {
+          return { data: { contests: [cfContestA, { contestId: '2999_NEW', name: 'CF Unsynced', startTime: '2026-10-03T10:00:00Z', duration: 7200 }] } };
+        }
+        if (platform === 'leetcode') {
+          return { data: { contests: [{ contestId: 'weekly-contest-420', name: 'Weekly Contest 420', startTime: '2026-10-08T02:30:00Z', duration: 5400 }] } };
+        }
+        if (platform === 'codechef') {
+          return { data: { contests: [{ contestId: 'START270', name: 'Starters 270', startTime: '2026-10-14T14:30:00Z', duration: 7200 }] } };
+        }
+        return { data: { contests: [] } };
       });
 
       let resolveDeferredSync;
@@ -888,52 +951,86 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
         });
       });
 
-      const updateMock = jest.fn(async (_cid, _pid, body) => {
+      let resolveDeferredToggle;
+      let useDeferredToggle = false;
+      const updateMock = jest.fn((_cid, _pid, body) => {
+        if (useDeferredToggle) {
+          return new Promise((res) => { resolveDeferredToggle = res; });
+        }
         solveState = body.status === 'solved' ? 'solved' : 'unsolved';
         statsState = body.status === 'solved'
-          ? { totalContests: 2, totalSolvedDuringContest: 0, totalUpsolved: 1, totalUnsolved: 1 }
-          : { totalContests: 2, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 2 };
-        return { data: { submission: { verdict: body.status === 'solved' ? 'OK' : 'MANUAL_UNSOLVED' } } };
+          ? { totalContests: 3, totalSolvedDuringContest: 0, totalUpsolved: 1, totalUnsolved: 1 }
+          : { totalContests: 3, totalSolvedDuringContest: 0, totalUpsolved: 0, totalUnsolved: 2 };
+        return Promise.resolve({ data: { submission: { verdict: body.status === 'solved' ? 'OK' : 'MANUAL_UNSOLVED' } } });
       });
 
       const h = mountUpsolvePage({
-        getContestsImpl: jest.fn(async () => ({ data: { contests: [cfContest] } })),
+        getContestsImpl: jest.fn(async () => ({ data: { contests: [cfContestA] } })),
         getStatsImpl: jest.fn(async () => ({ data: statsState })),
         getUpsolveListImpl: getListMock,
         getRecommendationsImpl: getRecMock,
         syncContestImpl: syncMock,
         updateSolveStatusImpl: updateMock,
-        getPublicContestsImpl: jest.fn(async ({ platform }) => ({
-          data: {
-            contests: platform === 'codechef'
-              ? [{ contestId: 'START270', name: 'Starters 270', startTime: '2026-10-14T14:30:00Z', duration: 7200 }]
-              : platform === 'leetcode'
-                ? [{ contestId: 'weekly-contest-420', name: 'Weekly Contest 420', startTime: '2026-10-08T02:30:00Z', duration: 5400 }]
-                : [],
-          },
-        })),
+        getPublicContestsImpl: getPublicContestsMock,
       });
       await h.flushMicrotasks();
 
-      // Initially global queue ('all') + CF contest loaded
-      expect(getRecMock).toHaveBeenCalledWith(expect.objectContaining({ platform: 'all' }));
-      expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('CF Analysis Item');
-
-      // Switch to LeetCode -> queue switches to leetcode, stale CF analysis cleared!
-      h.findAll((n) => n.id === 'upsolve-platform-select')[0].onChange('leetcode');
-      await h.flushMicrotasks();
-      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ platform: 'leetcode', page: 1 }));
+      // 1 & 9: Initial / refresh state has NO selected platform, NO selected contest, 0 queued, and ZERO global rec fetches
+      const initPageText = JSON.stringify(h.findAll(() => true));
+      expect(h.findAll((n) => n.id === 'upsolve-platform-select')[0].value).toBe('');
       expect(h.getStateSnapshot().selectedContest).toBeNull();
       expect(h.getStateSnapshot().upsolveData).toBeNull();
-      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).not.toContain('CF Queue Item');
+      expect(initPageText).toContain('Select a platform and contest to view upsolve problems.');
+      expect(initPageText).toContain('0," queued"');
+      expect(getRecMock).not.toHaveBeenCalled();
+      expect(getPublicContestsMock).not.toHaveBeenCalled();
+      expect(getListMock).not.toHaveBeenCalled();
 
-      // Trigger a slow LeetCode sync, then switch to CodeChef mid-sync -> resolves without hijacking CodeChef selection
+      // 3: Select Codeforces and tracked contest 2050 -> loads ONLY CF 2050 problems & queue
+      h.findAll((n) => n.id === 'upsolve-platform-select')[0].onChange('codeforces');
+      await h.flushMicrotasks();
+      h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('2050');
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().selectedContest).toBe(cfContestA._id);
+      expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('CF 2050 Analysis Item');
+      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ contestId: cfContestA._id, platform: 'codeforces' }));
+
+      // 6: Switching to another contest on the SAME platform (2999_NEW, untracked) immediately clears CF 2050 problems and queue
+      h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('2999_NEW');
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().selectedContest).toBeNull();
+      expect(h.getStateSnapshot().upsolveData).toBeNull();
+      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('0," queued"');
+
+      // Reload CF 2050, start a deferred Mark Solved toggle, switch to LeetCode before it resolves -> stale CF toggle must NOT hijack LeetCode!
+      h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('2050');
+      await h.flushMicrotasks();
+      await h.flushMicrotasks();
+      useDeferredToggle = true;
+      const pendingToggle = h.findAll((n) => n['aria-label'] === 'Mark CF 2050 Queue Item as solved')[0].onClick();
+      await h.flushMicrotasks();
+
+      // 4: Switch Codeforces -> LeetCode clears Codeforces problems & queue immediately
+      h.findAll((n) => n.id === 'upsolve-platform-select')[0].onChange('leetcode');
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().selectedContest).toBeNull();
+      expect(h.getStateSnapshot().upsolveData).toBeNull();
+      expect(JSON.stringify(h.findAll(() => true))).not.toContain('CF 2050 Analysis Item');
+
+      resolveDeferredToggle({ data: { submission: { verdict: 'OK' } } });
+      await pendingToggle;
+      await h.flushMicrotasks();
+      expect(h.getStateSnapshot().selectedContest).toBeNull();
+      expect(h.getStateSnapshot().upsolveData).toBeNull();
+
+      // Trigger deferred LC Sync, switch to CodeChef mid-sync -> resolves without hijacking CodeChef selection!
       useDeferredSync = true;
       h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('weekly-contest-420');
       await h.flushMicrotasks();
-      const pendingSyncPromise = h.findAll((n) => n.id === 'upsolve-sync-btn')[0].onClick();
+      const pendingSync = h.findAll((n) => n.id === 'upsolve-sync-btn')[0].onClick();
       await h.flushMicrotasks();
 
+      // 5: Switch LeetCode -> CodeChef clears LeetCode immediately
       h.findAll((n) => n.id === 'upsolve-platform-select')[0].onChange('codechef');
       await h.flushMicrotasks();
       resolveDeferredSync({
@@ -946,13 +1043,14 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
           submissionSyncWarning: 'LeetCode history unavailable',
         },
       });
-      await pendingSyncPromise;
+      await pendingSync;
       await h.flushMicrotasks();
-      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ platform: 'codechef', page: 1 }));
       expect(h.getStateSnapshot().selectedContest).toBeNull();
+      expect(h.getStateSnapshot().upsolveData).toBeNull();
 
-      // Now sync CodeChef START270 cleanly -> loads START270 problems and queues CodeChef!
+      // 8: Sync CodeChef START270 cleanly -> loads ONLY START270 problems & contestId-scoped queue
       useDeferredSync = false;
+      useDeferredToggle = false;
       h.findAll((n) => n.id === 'upsolve-contest-select')[0].onChange('START270');
       await h.flushMicrotasks();
       await h.findAll((n) => n.id === 'upsolve-sync-btn')[0].onClick();
@@ -960,27 +1058,23 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
 
       expect(syncMock).toHaveBeenLastCalledWith('START270', 'codechef');
       expect(h.getStateSnapshot().selectedContest).toBe(ccContest._id);
-      expect(h.getStateSnapshot().contests.some((c) => c._id === lcContest._id)).toBe(true);
+      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ contestId: ccContest._id, platform: 'codechef' }));
       expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('Two Coupons');
 
-      // Mark Solved -> stats + contest summary update immediately
+      // Mark Solved & Mark Unsolved update ONLY active START270 counts and queue
       await h.findAll((n) => n['aria-label'] === 'Mark Solved for Two Coupons')[0].onClick();
       await h.flushMicrotasks();
       expect(h.getStateSnapshot().stats.totalUpsolved).toBe(1);
       expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('manually marked solved');
 
-      // Mark Unsolved -> moves to unsolved, updates stats & appears in CodeChef queue!
       await h.findAll((n) => n['aria-label'] === 'Mark Unsolved for Two Coupons')[0].onClick();
       await h.flushMicrotasks();
       expect(h.getStateSnapshot().stats.totalUnsolved).toBe(2);
       expect(JSON.stringify(h.findAll((n) => n.className === 'upsolve-results')[0])).toContain('manually marked unsolved');
       expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('Two Coupons');
 
-      // Clear queue filters restores global ('all') behavior
-      h.findAll((n) => n.children === 'Clear' && typeof n.onClick === 'function')[0].onClick();
-      await h.flushMicrotasks();
-      expect(getRecMock).toHaveBeenLastCalledWith(expect.objectContaining({ platform: 'all', page: 1 }));
-      expect(JSON.stringify(h.findAll((n) => n.id === 'upsolve-recommendations-section'))).toContain('CF Queue Item');
+      // Every queue call made used a real contestId (never global)
+      expect(getRecMock.mock.calls.every(([p]) => Boolean(p.contestId))).toBe(true);
       h.unmount();
     });
   });
@@ -1313,11 +1407,12 @@ describe('Milestone 2 Track 6: Functional Upsolve (Service, API, Security & Fron
       expect(scoped.total).toBe(1);
       expect(scoped.recommendations[0].name).toBe('Only In 2051');
 
-      const global = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
+      const emptyWithoutContest = await upsolvingService.getUpsolveRecommendations('507f1f77bcf86cd799439001', {
         activeHandle: 'alice_cf',
         platform: 'all',
       });
-      expect(global.total).toBe(2);
+      expect(emptyWithoutContest.total).toBe(0);
+      expect(emptyWithoutContest.recommendations).toEqual([]);
     });
   });
 });
