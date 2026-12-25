@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
 import { statsAPI } from '../api';
 import {
+  Badge,
+  BarChartIcon,
   Button,
   Card,
   CustomDropdown,
@@ -8,6 +10,8 @@ import {
   ErrorBanner,
   PageLoader,
   PlatformBadge,
+  SearchIcon,
+  TrophyIcon,
 } from '../components/ui';
 import {
   LEADERBOARD_PLATFORMS,
@@ -16,6 +20,7 @@ import {
   formatRatingDelta,
   formatRatingValue,
   getRankBadgeClass,
+  getStoredActiveUserId,
   getUserInitials,
   resolveDisplayRank,
 } from '../utils/leaderboardUtils';
@@ -114,7 +119,6 @@ export default function LeaderboardPage() {
 
   const handlePlatformChange = (nextPlatform) => {
     if (nextPlatform === platform) return;
-    // Clear prior platform rows immediately so stale ratings from another scale never render under the new pill
     loadedPlatformRef.current = '';
     setLeaderboard([]);
     setHasLoadedOnce(false);
@@ -165,54 +169,70 @@ export default function LeaderboardPage() {
   };
 
   const currentPlatform = LEADERBOARD_PLATFORMS[platform] || LEADERBOARD_PLATFORMS.codeforces;
+  const activeSortOption =
+    LEADERBOARD_SORT_OPTIONS.find((opt) => opt.value === sortBy) || LEADERBOARD_SORT_OPTIONS[0];
   const isShowingCurrentPlatform = loadedPlatformRef.current === platform;
   const visibleEntries = isShowingCurrentPlatform ? leaderboard : [];
   const startRankIndex = (pagination.page - 1) * pagination.limit;
+  const currentUserId = getStoredActiveUserId();
+  const currentUserRow = currentUserId
+    ? visibleEntries.find((u) => String(u.userId) === currentUserId)
+    : null;
 
   return (
     <div className="page">
       <div className="container">
         <div className="section-header">
           <div>
-            <h1 className="section-title">Leaderboard</h1>
+            <h1 className="page-heading">Leaderboard</h1>
             <p className="section-subtitle">
-              Top rated competitive programmers on {currentPlatform.label}
+              Ranked competitive programmers on {currentPlatform.label} by {activeSortOption.label.toLowerCase()}.
             </p>
           </div>
 
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                fontSize: '0.82rem',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <span id="leaderboard-sort-label">Sort by:</span>
-              <CustomDropdown
-                id="leaderboard-sort-select"
-                aria-labelledby="leaderboard-sort-label"
-                value={sortBy}
-                onChange={handleSortChange}
-                options={LEADERBOARD_SORT_OPTIONS}
-                minWidth="130px"
-              />
-            </div>
+          <div className="leaderboard-sort-control">
+            <span id="leaderboard-sort-label" className="leaderboard-sort-control__label">
+              Sort by
+            </span>
+            <CustomDropdown
+              id="leaderboard-sort-select"
+              aria-labelledby="leaderboard-sort-label"
+              value={sortBy}
+              onChange={handleSortChange}
+              options={LEADERBOARD_SORT_OPTIONS}
+              minWidth="140px"
+            />
           </div>
         </div>
 
-        <div
-          style={{
-            marginBottom: 'var(--space-xl)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            gap: '12px',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-          }}
-        >
+        {hasLoadedOnce && isShowingCurrentPlatform && (
+          <div className="summary-strip" aria-label="Leaderboard summary">
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Platform</span>
+              <span className="summary-strip__value">{currentPlatform.label}</span>
+            </div>
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Ranked Users</span>
+              <span className="summary-strip__value">{(pagination.total || 0).toLocaleString()}</span>
+            </div>
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Page</span>
+              <span className="summary-strip__value">
+                {pagination.page} / {pagination.totalPages}
+              </span>
+            </div>
+            {currentUserRow && (
+              <div className="summary-strip__item summary-strip__item--highlight">
+                <span className="summary-strip__label">Your Rank</span>
+                <span className="summary-strip__value">
+                  #{resolveDisplayRank(currentUserRow, 1)}
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="leaderboard-toolbar">
           <div className="platform-filters" role="group" aria-label="Filter leaderboard by platform">
             {Object.entries(LEADERBOARD_PLATFORMS).map(([key, cfg]) => (
               <button
@@ -223,26 +243,27 @@ export default function LeaderboardPage() {
                 onClick={() => handlePlatformChange(key)}
               >
                 <span className={`platform-pill__dot ${key}`} aria-hidden="true" />
-                {cfg.label}
+                <span>{cfg.label}</span>
               </button>
             ))}
           </div>
 
           <form
             onSubmit={handleSearch}
-            className="search-box"
-            style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}
+            className="search-box leaderboard-search-form"
           >
-            <input
-              id="leaderboard-search"
-              type="text"
-              aria-label="Search leaderboard by username or handle"
-              placeholder="Search username or handle..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-              maxLength={64}
-              style={{ minWidth: '210px' }}
-            />
+            <div className="search-input-wrap">
+              <SearchIcon size={15} className="search-input-wrap__icon" />
+              <input
+                id="leaderboard-search"
+                type="text"
+                aria-label="Search leaderboard by username or handle"
+                placeholder="Search username or handle..."
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                maxLength={64}
+              />
+            </div>
             <Button type="submit" variant="primary" size="sm">
               Search
             </Button>
@@ -263,7 +284,7 @@ export default function LeaderboardPage() {
             <PageLoader label="Updating leaderboard..." />
           ) : pagination.total > 0 && page > pagination.totalPages ? (
             <EmptyState
-              icon="📄"
+              icon={<BarChartIcon size={28} />}
               title="Page out of range"
               description={`Showing page ${page} of ${pagination.totalPages}.`}
               action={
@@ -274,7 +295,7 @@ export default function LeaderboardPage() {
             />
           ) : appliedSearch ? (
             <EmptyState
-              icon="🔍"
+              icon={<SearchIcon size={28} />}
               title="No matching users found"
               description={`No ranked ${currentPlatform.label} users matched "${appliedSearch}".`}
               action={
@@ -285,19 +306,19 @@ export default function LeaderboardPage() {
             />
           ) : (
             <EmptyState
-              icon="🏅"
+              icon={<TrophyIcon size={28} />}
               title={`No ${currentPlatform.label} leaderboard data yet`}
               description="Users need to connect a handle and sync their contest ratings to appear here."
             />
           )
         ) : (
           <>
-            <Card padding="none" style={{ overflow: 'hidden' }}>
-              <div className="table-wrapper" style={{ border: 'none', borderRadius: 'var(--radius-lg)' }}>
+            <Card padding="none" className="table-card">
+              <div className="table-wrapper table-wrapper--flush">
                 <table>
                   <thead>
                     <tr>
-                      <th style={{ width: '72px' }}>Rank</th>
+                      <th className="leaderboard-col-rank">Rank</th>
                       <th>User</th>
                       <th>Latest Change</th>
                       <th>Contests</th>
@@ -309,16 +330,20 @@ export default function LeaderboardPage() {
                     {visibleEntries.map((u, i) => {
                       const rank = resolveDisplayRank(u, startRankIndex + i + 1);
                       const rankType = getRankBadgeClass(rank);
+                      const isCurrentUser = Boolean(currentUserId && String(u.userId) === currentUserId);
                       const deltaInfo = formatRatingDelta(u.latestRatingChange);
-                      const deltaColor =
+                      const deltaClass =
                         deltaInfo.tone === 'positive'
-                          ? 'var(--accent-green)'
+                          ? 'leaderboard-delta--positive'
                           : deltaInfo.tone === 'negative'
-                            ? 'var(--accent-red)'
-                            : 'var(--text-muted)';
+                            ? 'leaderboard-delta--negative'
+                            : 'leaderboard-delta--muted';
 
                       return (
-                        <tr key={String(u.userId)}>
+                        <tr
+                          key={String(u.userId)}
+                          className={isCurrentUser ? 'leaderboard-row--current' : undefined}
+                        >
                           <td>
                             <span className={`leaderboard-rank ${rankType}`}>
                               {rank}
@@ -327,58 +352,42 @@ export default function LeaderboardPage() {
                           <td>
                             <div className="leaderboard-user">
                               <div
-                                className="leaderboard-user__avatar"
-                                style={{
-                                  background:
-                                    rankType === 'gold'
-                                      ? 'rgba(240,178,50,0.15)'
-                                      : rankType === 'silver'
-                                        ? 'rgba(160,174,192,0.12)'
-                                        : rankType === 'bronze'
-                                          ? 'rgba(205,127,50,0.12)'
-                                          : 'var(--bg-card)',
-                                  borderColor:
-                                    rankType === 'gold'
-                                      ? 'rgba(240,178,50,0.3)'
-                                      : rankType === 'silver'
-                                        ? 'rgba(160,174,192,0.2)'
-                                        : rankType === 'bronze'
-                                          ? 'rgba(205,127,50,0.2)'
-                                          : 'var(--border-color)',
-                                }}
+                                className={`leaderboard-user__avatar ${
+                                  rankType ? `leaderboard-user__avatar--${rankType}` : ''
+                                } ${isCurrentUser ? 'leaderboard-user__avatar--current' : ''}`.trim()}
                               >
                                 {getUserInitials(u.username)}
                               </div>
-                              <div>
-                                <div style={{ fontWeight: 600, color: 'var(--text-primary)', fontSize: '0.9rem' }}>
-                                  {u.username}
+                              <div className="leaderboard-user__meta">
+                                <div className="leaderboard-user__name-row">
+                                  <span className="leaderboard-user__name">{u.username}</span>
+                                  {isCurrentUser && <Badge variant="info">You</Badge>}
                                 </div>
                                 {u.handle && (
-                                  <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)' }}>
+                                  <div className="leaderboard-user__handle">
                                     <PlatformBadge
                                       platform={platform}
-                                      showDot={false}
-                                      label={`${currentPlatform.icon} ${u.handle}`}
-                                      style={{ padding: '2px 8px', fontSize: '0.68rem' }}
+                                      label={u.handle}
+                                      className="leaderboard-handle-badge"
                                     />
                                   </div>
                                 )}
                               </div>
                             </div>
                           </td>
-                          <td>
-                            <span style={{ color: deltaColor, fontWeight: 600 }}>
+                          <td className="leaderboard-numeric-cell">
+                            <span className={`leaderboard-delta ${deltaClass}`}>
                               {deltaInfo.text}
                             </span>
                           </td>
-                          <td style={{ fontWeight: 500 }}>
+                          <td className="leaderboard-numeric-cell">
                             {formatRatingValue(u.totalContests)}
                           </td>
-                          <td style={{ color: 'var(--text-secondary)', fontWeight: 500 }}>
+                          <td className="leaderboard-numeric-cell leaderboard-muted-cell">
                             {formatRatingValue(u.maxRating)}
                           </td>
-                          <td>
-                            <span className={`rating-value ${platform}`} style={{ fontSize: '1.05rem' }}>
+                          <td className="leaderboard-numeric-cell">
+                            <span className={`rating-value rating-value--lg ${platform}`}>
                               {formatRatingValue(u.latestRating)}
                             </span>
                           </td>
@@ -401,7 +410,7 @@ export default function LeaderboardPage() {
                   ← Prev
                 </Button>
 
-                <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                <div className="pagination__pages">
                   {Array.from({ length: Math.min(pagination.totalPages, 5) }, (_, i) => {
                     const totalPages = pagination.totalPages;
                     let pageNum;
@@ -423,7 +432,7 @@ export default function LeaderboardPage() {
                         disabled={loading}
                         aria-current={isCurrent ? 'page' : undefined}
                         onClick={() => setPage(pageNum)}
-                        style={{ minWidth: '36px' }}
+                        className="pagination__page-btn"
                       >
                         {pageNum}
                       </Button>

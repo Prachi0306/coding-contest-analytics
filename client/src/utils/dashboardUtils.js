@@ -1,33 +1,36 @@
 export const PLATFORM_COLORS = {
   codeforces: {
-    main: '#a78bfa',
-    bg: 'rgba(108, 92, 231, 0.12)',
-    border: 'rgba(108, 92, 231, 0.3)',
+    main: 'var(--color-codeforces-text)',
+    stroke: 'var(--chart-codeforces)',
+    bg: 'var(--color-codeforces-bg)',
+    border: 'var(--color-codeforces-border)',
     label: 'Codeforces',
   },
   leetcode: {
-    main: '#f0a030',
-    bg: 'rgba(240, 160, 48, 0.12)',
-    border: 'rgba(240, 160, 48, 0.3)',
+    main: 'var(--color-leetcode)',
+    stroke: 'var(--chart-leetcode)',
+    bg: 'var(--color-leetcode-bg)',
+    border: 'var(--color-leetcode-border)',
     label: 'LeetCode',
   },
   codechef: {
-    main: '#22d3ee',
-    bg: 'rgba(6, 182, 212, 0.12)',
-    border: 'rgba(6, 182, 212, 0.3)',
+    main: 'var(--color-codechef-text)',
+    stroke: 'var(--chart-codechef)',
+    bg: 'var(--color-codechef-bg)',
+    border: 'var(--color-codechef-border)',
     label: 'CodeChef',
   },
 };
 
 export const DONUT_COLORS = [
-  '#a78bfa',
-  '#f0a030',
-  '#22d3ee',
-  '#34d399',
-  '#f87171',
-  '#fbbf24',
-  '#fb923c',
-  '#818cf8',
+  'var(--chart-codeforces)',
+  'var(--chart-leetcode)',
+  'var(--chart-codechef)',
+  'var(--accent-green)',
+  'var(--accent-red)',
+  'var(--accent-yellow)',
+  'var(--accent-orange)',
+  'var(--accent-primary)',
 ];
 
 export function buildDashboardHandlesKey(user) {
@@ -246,6 +249,11 @@ export function computeDashboardDerivedData(platforms = [], leaderboard = [], us
     .filter((v) => typeof v === 'number' && Number.isFinite(v));
   const maxRating = numericMaxRatings.length > 0 ? Math.max(...numericMaxRatings) : null;
 
+  const positiveRanks = allEvents
+    .map((e) => e.rank)
+    .filter((r) => typeof r === 'number' && Number.isFinite(r) && r > 0);
+  const bestRank = positiveRanks.length > 0 ? Math.min(...positiveRanks) : null;
+
   return {
     allEvents,
     chartData,
@@ -253,6 +261,8 @@ export function computeDashboardDerivedData(platforms = [], leaderboard = [], us
     recentContests,
     contestsPerPlatform,
     totalContests,
+    ratedContestsCount: ratedEvents.length,
+    bestRank,
     userRank,
     maxRating,
   };

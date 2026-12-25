@@ -5,13 +5,23 @@ import CalendarButtons from '../components/CalendarButtons';
 import {
   Badge,
   Button,
+  CalendarIcon,
   Card,
+  CheckIcon,
+  ChevronDownIcon,
+  ClockIcon,
   CustomDropdown,
   EmptyState,
   ErrorBanner,
+  ExternalLinkIcon,
   PageLoader,
   PlatformBadge,
+  RefreshIcon,
+  SearchIcon,
   Skeleton,
+  StarIcon,
+  TagIcon,
+  TrophyIcon,
   useToast,
 } from '../components/ui';
 import {
@@ -46,15 +56,14 @@ function OngoingCard({ contest, isAuthenticated, isBookmarkPending, onToggleBook
   }, [contest.startTime, contest.duration]);
 
   return (
-    <div className="contest-live-card">
-      <div className="contest-live-card__glow" />
+    <article className="contest-live-card">
       <div className="contest-live-card__content">
         <div className="contest-live-card__header">
           <span className="contest-live-badge">
-            <span className="contest-live-badge__dot" />
+            <span className="contest-live-badge__dot" aria-hidden="true" />
             LIVE
           </span>
-          <PlatformBadge platform={contest.platform} showDot={false} label={`${cfg.icon} ${cfg.label}`} />
+          <PlatformBadge platform={contest.platform} label={cfg.label} />
           {isAuthenticated && (
             <Button
               variant="ghost"
@@ -62,54 +71,55 @@ function OngoingCard({ contest, isAuthenticated, isBookmarkPending, onToggleBook
               loading={isBookmarkPending}
               disabled={isBookmarkPending}
               onClick={() => onToggleBookmark(contest)}
-              style={{
-                padding: '4px 8px',
-                marginLeft: 'auto',
-                color: isBookmarked ? '#fbbf24' : 'var(--text-secondary)',
-              }}
+              className={`contest-bookmark-btn ${isBookmarked ? 'contest-bookmark-btn--active' : ''}`.trim()}
+              leftIcon={<StarIcon size={14} filled={isBookmarked} />}
               title={isBookmarked ? 'Remove from My Schedule' : 'Add to My Schedule'}
               aria-label={isBookmarked ? 'Remove contest from My Schedule' : 'Add contest to My Schedule'}
               aria-pressed={isBookmarked}
             >
-              {isBookmarked ? '★ Saved' : '☆ Save'}
+              {isBookmarked ? 'Saved' : 'Save'}
             </Button>
           )}
         </div>
+
         <h3 className="contest-live-card__title">
           {contestUrl ? (
             <a
               href={contestUrl}
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: 'inherit', textDecoration: 'none' }}
+              className="contest-card-link"
             >
-              {contest.name} ↗
+              <span>{contest.name}</span>
+              <ExternalLinkIcon size={14} className="contest-card-link__icon" />
             </a>
           ) : (
             contest.name
           )}
         </h3>
+
         <div className="contest-live-card__meta">
           <div className="contest-live-card__meta-item">
-            <span className="contest-live-card__meta-icon">⏱</span>
+            <ClockIcon size={14} className="contest-meta-icon" />
             <span>{formatContestDuration(contest)}</span>
           </div>
           <div className="contest-live-card__meta-item">
-            <span className="contest-live-card__meta-icon">📅</span>
+            <CalendarIcon size={14} className="contest-meta-icon" />
             <span>{formatContestDateTime(contest.startTime)}</span>
           </div>
           {contest.type && (
             <div className="contest-live-card__meta-item">
-              <span className="contest-live-card__meta-icon">🏷</span>
+              <TagIcon size={14} className="contest-meta-icon" />
               <span>{contest.type}</span>
             </div>
           )}
         </div>
+
         <div className="contest-live-card__countdown">
           <span className="contest-countdown contest-countdown--live">{timeLeft}</span>
         </div>
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -143,13 +153,13 @@ function UpcomingCard({ contest, isFirst, isAuthenticated, isBookmarkPending, on
   }, [contest.startTime]);
 
   return (
-    <div className={`contest-upcoming-card ${isFirst ? 'contest-upcoming-card--next' : ''}`}>
+    <article className={`contest-upcoming-card ${isFirst ? 'contest-upcoming-card--next' : ''}`}>
       <div className="contest-upcoming-card__content">
-        <div className="contest-upcoming-card__header" style={{ justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
-            <PlatformBadge platform={contest.platform} showDot={false} label={`${cfg.icon} ${cfg.label}`} />
+        <div className="contest-upcoming-card__header">
+          <div className="contest-upcoming-card__badges">
+            <PlatformBadge platform={contest.platform} label={cfg.label} />
             {isFirst && <span className="contest-next-badge">NEXT UP</span>}
-            {contest.type && <Badge variant="info">{contest.type}</Badge>}
+            {contest.type && <Badge variant="secondary">{contest.type}</Badge>}
           </div>
           {isAuthenticated && (
             <Button
@@ -158,48 +168,50 @@ function UpcomingCard({ contest, isFirst, isAuthenticated, isBookmarkPending, on
               loading={isBookmarkPending}
               disabled={isBookmarkPending}
               onClick={() => onToggleBookmark(contest)}
-              style={{
-                padding: '4px 8px',
-                color: isBookmarked ? '#fbbf24' : 'var(--text-secondary)',
-              }}
+              className={`contest-bookmark-btn ${isBookmarked ? 'contest-bookmark-btn--active' : ''}`.trim()}
+              leftIcon={<StarIcon size={14} filled={isBookmarked} />}
               title={isBookmarked ? 'Remove from My Schedule' : 'Add to My Schedule'}
               aria-label={isBookmarked ? 'Remove contest from My Schedule' : 'Add contest to My Schedule'}
               aria-pressed={isBookmarked}
             >
-              {isBookmarked ? '★ Saved' : '☆ Save'}
+              {isBookmarked ? 'Saved' : 'Save'}
             </Button>
           )}
         </div>
+
         <h3 className="contest-upcoming-card__title">
           {contestUrl ? (
             <a
               href={contestUrl}
               target="_blank"
               rel="noopener noreferrer"
-              style={{ color: 'inherit', textDecoration: 'none' }}
+              className="contest-card-link"
             >
-              {contest.name} ↗
+              <span>{contest.name}</span>
+              <ExternalLinkIcon size={14} className="contest-card-link__icon" />
             </a>
           ) : (
             contest.name
           )}
         </h3>
+
         <div className="contest-upcoming-card__details">
           <div className="contest-upcoming-card__detail">
-            <span style={{ color: 'var(--text-muted)' }}>📅</span>
+            <CalendarIcon size={14} className="contest-meta-icon" />
             <span>{formatContestDateTime(contest.startTime)}</span>
           </div>
           <div className="contest-upcoming-card__detail">
-            <span style={{ color: 'var(--text-muted)' }}>⏱</span>
+            <ClockIcon size={14} className="contest-meta-icon" />
             <span>{formatContestDuration(contest)}</span>
           </div>
         </div>
+
         <div className="contest-upcoming-card__countdown">
           <span className="contest-countdown">{countdown}</span>
         </div>
         <CalendarButtons contest={{ ...contest, platform: contest.platform }} />
       </div>
-    </div>
+    </article>
   );
 }
 
@@ -449,21 +461,19 @@ export default function ContestsPage() {
       <div className="container">
         <div className="contests-header">
           <div>
-            <h1>Contests Tracker</h1>
-            <p className="subtitle">Track ongoing, upcoming, and past programming contests across platforms.</p>
-            {hasLoadedOnce && (
-              <p
-                style={{
-                  color: 'var(--text-muted)',
-                  fontSize: '0.78rem',
-                  marginTop: '6px',
-                }}
-              >
-                Last synced: <strong>{formatLastSyncedAt(lastSyncedAt)}</strong>
-              </p>
-            )}
+            <h1 className="page-heading">Contests</h1>
+            <p className="subtitle">
+              Track ongoing, upcoming, and past competitive programming rounds across platforms.
+            </p>
           </div>
-          <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
+
+          <div className="contests-header__actions">
+            {hasLoadedOnce && (
+              <span className="contests-sync-stamp">
+                <ClockIcon size={13} />
+                <span>Synced {formatLastSyncedAt(lastSyncedAt)}</span>
+              </span>
+            )}
             {user && (
               <Button
                 id="contests-sync-btn"
@@ -472,13 +482,34 @@ export default function ContestsPage() {
                 loading={syncing}
                 disabled={syncing}
                 onClick={handleManualSync}
+                leftIcon={!syncing ? <RefreshIcon size={14} /> : null}
               >
-                {syncing ? 'Syncing Contests...' : '🔄 Sync Contests'}
+                {syncing ? 'Syncing Contests...' : 'Sync Contests'}
               </Button>
             )}
-            <span style={{ fontSize: '2.5rem', filter: 'drop-shadow(0 0 12px rgba(240,178,50,0.4))' }} aria-hidden="true">🏆</span>
           </div>
         </div>
+
+        {hasLoadedOnce && (
+          <div className="summary-strip" aria-label="Contest summary">
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Live Now</span>
+              <span className="summary-strip__value summary-strip__value--live">{ongoing.length}</span>
+            </div>
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Upcoming</span>
+              <span className="summary-strip__value">{upcoming.length}</span>
+            </div>
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Past Archive</span>
+              <span className="summary-strip__value">{(pastPagination.total || 0).toLocaleString()}</span>
+            </div>
+            <div className="summary-strip__item">
+              <span className="summary-strip__label">Scope</span>
+              <span className="summary-strip__value">{currentPlatform.label}</span>
+            </div>
+          </div>
+        )}
 
         <div className="contests-toolbar">
           <div className="platform-filters" role="group" aria-label="Filter contests by platform">
@@ -490,8 +521,8 @@ export default function ContestsPage() {
                 className={`platform-pill ${key} ${platform === key ? 'active' : ''}`}
                 onClick={() => handlePlatformChange(key)}
               >
-                <span className={`platform-pill__dot ${key}`} />
-                {cfg.label}
+                {key !== 'all' && <span className={`platform-pill__dot ${key}`} aria-hidden="true" />}
+                <span>{cfg.label}</span>
               </button>
             ))}
           </div>
@@ -518,11 +549,13 @@ export default function ContestsPage() {
             {ongoing.length > 0 && (
               <section className="contest-section" id="ongoing-contests">
                 <div className="contest-section-header">
-                  <div className="contest-section-header__icon contest-section-header__icon--live">🔴</div>
+                  <div className="contest-section-header__icon contest-section-header__icon--live" aria-hidden="true">
+                    <span className="contest-live-badge__dot" />
+                  </div>
                   <div>
                     <h2 className="contest-section-title">Ongoing Contests</h2>
                     <p className="contest-section-subtitle">
-                      {ongoing.length} contest{ongoing.length > 1 ? 's' : ''} happening right now
+                      {ongoing.length} contest{ongoing.length > 1 ? 's' : ''} currently in progress
                     </p>
                   </div>
                 </div>
@@ -543,7 +576,9 @@ export default function ContestsPage() {
             {upcoming.length > 0 ? (
               <section className="contest-section" id="upcoming-contests">
                 <div className="contest-section-header">
-                  <div className="contest-section-header__icon contest-section-header__icon--upcoming">🟡</div>
+                  <div className="contest-section-header__icon contest-section-header__icon--upcoming" aria-hidden="true">
+                    <CalendarIcon size={18} />
+                  </div>
                   <div>
                     <h2 className="contest-section-title">Upcoming Contests</h2>
                     <p className="contest-section-subtitle">
@@ -568,7 +603,9 @@ export default function ContestsPage() {
               !ongoing.length && (
                 <section className="contest-section">
                   <div className="contest-section-header">
-                    <div className="contest-section-header__icon contest-section-header__icon--upcoming">🟡</div>
+                    <div className="contest-section-header__icon contest-section-header__icon--upcoming" aria-hidden="true">
+                      <CalendarIcon size={18} />
+                    </div>
                     <div>
                       <h2 className="contest-section-title">Upcoming Contests</h2>
                       <p className="contest-section-subtitle">No upcoming {currentPlatform.label} contests found</p>
@@ -576,7 +613,7 @@ export default function ContestsPage() {
                   </div>
                   <EmptyState
                     compact
-                    icon="📭"
+                    icon={<CalendarIcon size={28} />}
                     description="No upcoming contests scheduled. Check back later!"
                   />
                 </section>
@@ -593,7 +630,9 @@ export default function ContestsPage() {
                   onClick={() => setShowPast((prev) => !prev)}
                 >
                   <div className="contest-past-toggle__left">
-                    <span className="contest-section-header__icon contest-section-header__icon--past">📋</span>
+                    <span className="contest-section-header__icon contest-section-header__icon--past" aria-hidden="true">
+                      <TrophyIcon size={18} />
+                    </span>
                     <div>
                       <span className="contest-past-toggle__title">Past Contests</span>
                       <span className="contest-past-toggle__count">
@@ -601,8 +640,11 @@ export default function ContestsPage() {
                       </span>
                     </div>
                   </div>
-                  <span className={`contest-past-toggle__arrow ${showPast ? 'contest-past-toggle__arrow--open' : ''}`}>
-                    ▼
+                  <span
+                    className={`contest-past-toggle__arrow ${showPast ? 'contest-past-toggle__arrow--open' : ''}`}
+                    aria-hidden="true"
+                  >
+                    <ChevronDownIcon size={16} />
                   </span>
                 </button>
               </div>
@@ -611,79 +653,76 @@ export default function ContestsPage() {
                 <div
                   id="past-contests-panel"
                   className="contest-past-content"
-                  style={{ animation: 'slideUp 0.3s ease' }}
                 >
                   <form
                     onSubmit={handleSearch}
-                    className="search-box"
-                    style={{
-                      marginBottom: 'var(--space-md)',
-                      display: 'flex',
-                      gap: '8px',
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                    }}
+                    className="search-box contest-search-bar"
                   >
-                    <input
-                      id="past-contest-search"
-                      type="text"
-                      aria-label="Search past contests"
-                      placeholder="🔍 Search contests..."
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
-                      style={{ flex: '1', minWidth: '200px' }}
-                    />
-                    <CustomDropdown
-                      id="past-contest-platform-select"
-                      ariaLabel="Filter past contests by platform"
-                      value={platform}
-                      onChange={handlePlatformChange}
-                      options={[
-                        { value: 'all', label: 'All Platforms', icon: '🌐' },
-                        { value: 'codeforces', label: 'Codeforces', icon: '🟣' },
-                        { value: 'leetcode', label: 'LeetCode', icon: '🟡' },
-                        { value: 'codechef', label: 'CodeChef', icon: '🔵' },
-                      ]}
-                      minWidth="160px"
-                    />
+                    <div className="search-input-wrap">
+                      <SearchIcon size={15} className="search-input-wrap__icon" />
+                      <input
+                        id="past-contest-search"
+                        type="text"
+                        aria-label="Search past contests"
+                        placeholder="Search contests by name..."
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                      />
+                    </div>
 
-                    {typeOptions.length > 0 && (
+                    <div className="contest-search-controls">
                       <CustomDropdown
-                        id="past-contest-type-select"
-                        ariaLabel="Filter contests by type"
-                        value={contestType}
-                        onChange={handleTypeChange}
-                        options={typeOptions}
+                        id="past-contest-platform-select"
+                        ariaLabel="Filter past contests by platform"
+                        value={platform}
+                        onChange={handlePlatformChange}
+                        options={[
+                          { value: 'all', label: 'All Platforms' },
+                          { value: 'codeforces', label: 'Codeforces' },
+                          { value: 'leetcode', label: 'LeetCode' },
+                          { value: 'codechef', label: 'CodeChef' },
+                        ]}
                         minWidth="150px"
                       />
-                    )}
-                    <Button type="submit" variant="primary">Search</Button>
-                    {(searchInput || appliedSearch || contestType) && (
-                      <Button type="button" variant="secondary" onClick={handleClear}>
-                        Clear
-                      </Button>
-                    )}
+
+                      {typeOptions.length > 0 && (
+                        <CustomDropdown
+                          id="past-contest-type-select"
+                          ariaLabel="Filter contests by type"
+                          value={contestType}
+                          onChange={handleTypeChange}
+                          options={typeOptions}
+                          minWidth="145px"
+                        />
+                      )}
+                      <Button type="submit" variant="primary" size="sm">Search</Button>
+                      {(searchInput || appliedSearch || contestType) && (
+                        <Button type="button" variant="secondary" size="sm" onClick={handleClear}>
+                          Clear
+                        </Button>
+                      )}
+                    </div>
                   </form>
 
                   {pastLoading ? (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '12px', padding: '12px 0' }}>
+                    <div className="contests-past-skeleton">
                       <Skeleton variant="text" lines={5} height={24} />
                     </div>
                   ) : past.length === 0 ? (
                     <EmptyState
                       compact
-                      icon="🏆"
+                      icon={<SearchIcon size={28} />}
                       title="No past contests found"
                       description="Try a different search term or filter."
                     />
                   ) : (
                     <>
-                      <Card padding="none" style={{ overflow: 'hidden' }}>
-                        <div className="table-wrapper" style={{ border: 'none', borderRadius: 'var(--radius-lg)' }}>
+                      <Card padding="none" className="table-card">
+                        <div className="table-wrapper table-wrapper--flush">
                           <table>
                             <thead>
                               <tr>
-                                <th style={{ width: '40px' }}>Attended</th>
+                                <th className="contest-col-attended">Attended</th>
                                 <th>Platform</th>
                                 <th>Name</th>
                                 <th>Type</th>
@@ -697,40 +736,48 @@ export default function ContestsPage() {
                                 const platCfg = PLATFORM_CONFIG[c.platform];
                                 return (
                                   <tr key={c._id} className={c.attended ? 'contest-row--attended' : ''}>
-                                    <td style={{ textAlign: 'center', width: '40px' }}>
+                                    <td className="contest-attended-cell">
                                       {c.attended && (
-                                        <span className="contest-attended-tick" title="You participated!">✓</span>
+                                        <span className="contest-attended-tick" title="You participated!">
+                                          <CheckIcon size={13} />
+                                        </span>
                                       )}
                                     </td>
                                     <td>
                                       <PlatformBadge
                                         platform={c.platform}
-                                        showDot={false}
-                                        label={platCfg ? `${platCfg.icon} ${platCfg.label}` : c.platform}
+                                        label={platCfg ? platCfg.label : c.platform}
                                       />
                                     </td>
-                                    <td style={{ fontWeight: 500, color: 'var(--text-primary)' }}>
+                                    <td className="contest-name-cell">
                                       {contestUrl ? (
                                         <a
                                           href={contestUrl}
                                           target="_blank"
                                           rel="noopener noreferrer"
-                                          style={{ color: 'inherit', textDecoration: 'none' }}
+                                          className="contest-card-link"
                                         >
-                                          {c.name} ↗
+                                          <span>{c.name}</span>
+                                          <ExternalLinkIcon size={13} className="contest-card-link__icon" />
                                         </a>
                                       ) : (
                                         c.name
                                       )}
                                     </td>
                                     <td>
-                                      <Badge variant="info">{c.type || 'N/A'}</Badge>
+                                      <Badge variant="secondary">{c.type || 'N/A'}</Badge>
                                     </td>
-                                    <td style={{ color: 'var(--text-secondary)' }}>
-                                      ⏱ {formatContestDuration(c)}
+                                    <td className="contest-table-muted">
+                                      <span className="contest-inline-meta">
+                                        <ClockIcon size={13} />
+                                        <span>{formatContestDuration(c)}</span>
+                                      </span>
                                     </td>
-                                    <td style={{ color: 'var(--text-muted)', fontSize: '0.82rem' }}>
-                                      📅 {formatContestDate(c.startTime)}
+                                    <td className="contest-table-muted">
+                                      <span className="contest-inline-meta">
+                                        <CalendarIcon size={13} />
+                                        <span>{formatContestDate(c.startTime)}</span>
+                                      </span>
                                     </td>
                                   </tr>
                                 );
@@ -740,7 +787,7 @@ export default function ContestsPage() {
                         </div>
                       </Card>
 
-                      <div className="pagination">
+                      <div className="pagination" aria-label="Past contests pagination">
                         <Button
                           variant="secondary"
                           size="sm"
@@ -750,7 +797,7 @@ export default function ContestsPage() {
                           ← Prev
                         </Button>
 
-                        <div style={{ display: 'flex', gap: '4px', alignItems: 'center' }}>
+                        <div className="pagination__pages">
                           {Array.from({ length: Math.min(pastPagination.totalPages || 1, 5) }, (_, i) => {
                             const totalPages = pastPagination.totalPages || 1;
                             let pageNum;
@@ -769,8 +816,9 @@ export default function ContestsPage() {
                                 variant={pageNum === pastPage ? 'primary' : 'outline'}
                                 size="sm"
                                 disabled={pastLoading}
+                                aria-current={pageNum === pastPage ? 'page' : undefined}
                                 onClick={() => setPastPage(pageNum)}
-                                style={{ minWidth: '36px' }}
+                                className="pagination__page-btn"
                               >
                                 {pageNum}
                               </Button>

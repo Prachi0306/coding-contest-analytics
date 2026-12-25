@@ -1,8 +1,8 @@
 export const PLATFORM_CONFIG = {
-  all: { label: 'All Platforms', color: '#888', icon: '🌐' },
-  codeforces: { label: 'Codeforces', color: '#a78bfa', icon: '🟣' },
-  leetcode: { label: 'LeetCode', color: '#f0a030', icon: '🟡' },
-  codechef: { label: 'CodeChef', color: '#22d3ee', icon: '🔵' },
+  all: { label: 'All Platforms', color: 'var(--text-secondary)' },
+  codeforces: { label: 'Codeforces', color: 'var(--color-codeforces-text)' },
+  leetcode: { label: 'LeetCode', color: 'var(--color-leetcode)' },
+  codechef: { label: 'CodeChef', color: 'var(--color-codechef-text)' },
 };
 
 const CONTEST_TYPE_OPTIONS_BY_PLATFORM = {

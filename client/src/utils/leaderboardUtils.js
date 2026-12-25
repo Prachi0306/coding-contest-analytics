@@ -1,7 +1,7 @@
 export const LEADERBOARD_PLATFORMS = {
-  codeforces: { label: 'Codeforces', color: '#a78bfa', icon: '🟣' },
-  leetcode: { label: 'LeetCode', color: '#f0a030', icon: '🟡' },
-  codechef: { label: 'CodeChef', color: '#22d3ee', icon: '🔵' },
+  codeforces: { label: 'Codeforces', color: 'var(--color-codeforces-text)' },
+  leetcode: { label: 'LeetCode', color: 'var(--color-leetcode)' },
+  codechef: { label: 'CodeChef', color: 'var(--color-codechef-text)' },
 };
 
 export const LEADERBOARD_SORT_OPTIONS = [
@@ -61,6 +61,27 @@ export function getUserInitials(username) {
     return '?';
   }
   return username.trim().charAt(0).toUpperCase();
+}
+
+export function getStoredActiveUserId() {
+  if (typeof window === 'undefined') return '';
+  const readFrom = (storage) => {
+    try {
+      if (!storage) return '';
+      const token = storage.getItem('token');
+      if (typeof token !== 'string' || !token.trim() || token === 'null' || token === 'undefined') {
+        return '';
+      }
+      const rawUser = storage.getItem('user');
+      if (!rawUser) return '';
+      const parsed = JSON.parse(rawUser);
+      const id = parsed?.id || parsed?._id;
+      return id ? String(id) : '';
+    } catch {
+      return '';
+    }
+  };
+  return readFrom(window.localStorage) || readFrom(window.sessionStorage);
 }
 
 export function formatLeaderboardResponse(responseData, requestedPage = 1, requestedLimit = 20) {

@@ -3,15 +3,25 @@ import { Link } from 'react-router-dom';
 import useAuthStore from '../store/authStore';
 import { platformsAPI, statsAPI, syncAPI, resolveAssetUrl } from '../api';
 import {
+  ActivityIcon,
   Alert,
+  AwardIcon,
   Badge,
+  BarChartIcon,
   Button,
+  CalendarIcon,
   Card,
+  ClockIcon,
+  CodeIcon,
   EmptyState,
   ErrorBanner,
+  LinkIcon,
   PageLoader,
   PlatformBadge,
+  RefreshIcon,
   Skeleton,
+  TrophyIcon,
+  UserIcon,
   useToast,
 } from '../components/ui';
 import {
@@ -46,6 +56,15 @@ const SYNC_BADGE_MAP = {
   syncing: { variant: 'info', label: 'Syncing' },
   pending: { variant: 'secondary', label: 'Pending' },
   failed: { variant: 'negative', label: 'Sync failed' },
+};
+
+const CHART_TOOLTIP_STYLE = {
+  backgroundColor: 'var(--bg-surface-elevated)',
+  border: '1px solid var(--border-default)',
+  borderRadius: 'var(--radius-md)',
+  color: 'var(--text-primary)',
+  fontSize: '0.8125rem',
+  boxShadow: 'var(--shadow-lg)',
 };
 
 export default function DashboardPage() {
@@ -293,6 +312,8 @@ export default function DashboardPage() {
     recentContests,
     contestsPerPlatform,
     totalContests,
+    ratedContestsCount,
+    bestRank,
     userRank,
     maxRating,
   } = useMemo(
@@ -305,14 +326,14 @@ export default function DashboardPage() {
       <div className="page">
         <div className="container">
           <PageLoader label="Loading dashboard...">
-            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: '20px' }}>
-              <Skeleton variant="card" height={130} />
+            <div className="dash-skeleton-stack">
+              <Skeleton variant="card" height={124} />
               <div className="stats-grid">
                 <Skeleton variant="card" />
                 <Skeleton variant="card" />
                 <Skeleton variant="card" />
               </div>
-              <Skeleton variant="card" height={280} />
+              <Skeleton variant="card" height={300} />
             </div>
           </PageLoader>
         </div>
@@ -342,72 +363,117 @@ export default function DashboardPage() {
   return (
     <div className="page">
       <div className="container">
-        <Card style={{ marginBottom: 'var(--space-lg)', padding: '28px 32px' }}>
-          <div className="profile-hero" style={{ marginBottom: 0 }}>
-            <div
-              className="profile-avatar"
-              style={{ overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
-            >
+        <Card className="dash-hero-card">
+          <div className="profile-hero">
+            <div className="profile-avatar">
               {resolvedAvatarUrl && !avatarLoadError ? (
                 <img
                   src={resolvedAvatarUrl}
                   alt={user?.username || 'User avatar'}
                   onError={() => setAvatarLoadError(true)}
-                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                  className="profile-avatar__img"
                 />
               ) : (
-                '👤'
+                <UserIcon size={28} />
               )}
             </div>
+
             <div className="profile-info">
-              <h1>{user?.username || 'User'}</h1>
-              <p className="profile-subtitle">
-                Peak Rating: {maxRating !== null ? maxRating.toLocaleString() : '—'}
-              </p>
+              <div className="profile-info__top">
+                <h1>{user?.username || 'Developer'}</h1>
+                {maxRating !== null && (
+                  <Badge variant="info">Peak {maxRating.toLocaleString()}</Badge>
+                )}
+              </div>
+
+              {platforms.length > 0 ? (
+                <div className="profile-handles">
+                  {platforms.map((p) => (
+                    <PlatformBadge
+                      key={p.platform}
+                      platform={p.platform}
+                      label={`@${p.handle}`}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="profile-subtitle">
+                  Connect Codeforces, LeetCode, or CodeChef handles to start syncing ratings.
+                </p>
+              )}
+
               {platforms.length > 0 && (
-                <div
-                  style={{
-                    marginTop: '6px',
-                    fontSize: '0.78rem',
-                    color: 'var(--text-muted)',
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: '12px',
-                  }}
-                >
-                  <span>
-                    Last successful sync: <strong>{formatSyncTimestamp(lastSyncedAt)}</strong>
+                <div className="profile-sync-meta">
+                  <span className="profile-sync-meta__item">
+                    <ClockIcon size={13} />
+                    <span>
+                      Last synced: <strong>{formatSyncTimestamp(lastSyncedAt)}</strong>
+                    </span>
                   </span>
                   {showLatestAttemptNote && (
-                    <span>
+                    <span className="profile-sync-meta__item">
                       Latest attempt: {formatSyncTimestamp(lastSyncAttemptAt)}
                     </span>
                   )}
                 </div>
               )}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '24px', flexWrap: 'wrap' }}>
+
+            <div className="profile-actions">
               {userRank > 0 ? (
                 <div className="profile-rank">
-                  <div className="rank-label">Leaderboard Rank</div>
+                  <div className="rank-label">CF Rank</div>
                   <div className="rank-number">#{userRank}</div>
                 </div>
               ) : leaderboardError ? (
                 <div className="profile-rank">
-                  <div className="rank-label">Leaderboard Rank</div>
-                  <div style={{ fontSize: '0.82rem', color: 'var(--text-muted)' }}>Unavailable</div>
+                  <div className="rank-label">CF Rank</div>
+                  <div className="profile-rank__na">Unavailable</div>
                 </div>
               ) : null}
-              <Button
-                id="dashboard-sync-btn"
-                variant="primary"
-                onClick={handleSync}
-                loading={syncing}
-                disabled={syncing || platforms.length === 0}
-              >
-                {syncing ? 'Syncing...' : '🔄 Sync Data'}
-              </Button>
+
+              <div className="profile-actions__buttons">
+                <Button
+                  as={Link}
+                  to="/connect-platforms"
+                  variant="outline"
+                  size="sm"
+                  leftIcon={<LinkIcon size={14} />}
+                >
+                  Handles
+                </Button>
+                <Button
+                  id="dashboard-sync-btn"
+                  variant="primary"
+                  size="sm"
+                  onClick={handleSync}
+                  loading={syncing}
+                  disabled={syncing || platforms.length === 0}
+                  leftIcon={!syncing ? <RefreshIcon size={14} /> : null}
+                >
+                  {syncing ? 'Syncing...' : 'Sync Data'}
+                </Button>
+              </div>
             </div>
+          </div>
+
+          <div className="dash-quick-links">
+            <Link to="/contests" className="dash-quick-link">
+              <TrophyIcon size={14} />
+              <span>Contests</span>
+            </Link>
+            <Link to="/schedule" className="dash-quick-link">
+              <CalendarIcon size={14} />
+              <span>My Schedule</span>
+            </Link>
+            <Link to="/upsolve" className="dash-quick-link">
+              <CodeIcon size={14} />
+              <span>Upsolve Tracker</span>
+            </Link>
+            <Link to="/leaderboard" className="dash-quick-link">
+              <BarChartIcon size={14} />
+              <span>Leaderboard</span>
+            </Link>
           </div>
         </Card>
 
@@ -418,7 +484,6 @@ export default function DashboardPage() {
             message={`${refreshError} Showing last loaded snapshot.`}
             onRetry={() => fetchData({ silent: true })}
             onDismiss={() => setRefreshError('')}
-            style={{ marginBottom: '20px' }}
           />
         )}
 
@@ -426,24 +491,23 @@ export default function DashboardPage() {
           <Alert
             variant={syncBanner.variant}
             onDismiss={() => setSyncBanner(null)}
-            style={{ marginBottom: '20px' }}
           >
             <strong>{syncBanner.title}:</strong> {syncBanner.message}
           </Alert>
         )}
 
         {refreshingInBackground && !syncBanner && (
-          <Alert variant="info" style={{ marginBottom: '20px' }}>
+          <Alert variant="info">
             Refreshing stale platform stats in the background. Last successful sync:{' '}
             <strong>{formatSyncTimestamp(lastSyncedAt)}</strong>.
           </Alert>
         )}
 
         {failedPlatforms.length > 0 && (
-          <Alert variant="warning" style={{ marginBottom: '24px' }}>
+          <Alert variant="warning">
             <strong>Partial sync warnings:</strong> Latest sync could not update all platforms
             (any cached stats shown below remain from the last successful sync):
-            <ul style={{ marginTop: '8px', paddingLeft: '20px', marginBottom: 0 }}>
+            <ul className="dash-warning-list">
               {failedPlatforms.map((fp) => (
                 <li key={`${fp.platform}-${fp.handle || 'default'}`}>
                   <strong>{PLATFORM_COLORS[fp.platform]?.label || fp.platform}</strong>
@@ -456,11 +520,11 @@ export default function DashboardPage() {
 
         {platforms.length === 0 ? (
           <EmptyState
-            icon="📊"
+            icon={<BarChartIcon size={32} />}
             title="No platforms connected"
             description="Connect your Codeforces, LeetCode, or CodeChef handles to start tracking ratings and contest history."
             action={
-              <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
+              <div className="dash-empty-actions">
                 <Button as={Link} to="/connect-platforms" variant="primary">
                   Connect Platforms
                 </Button>
@@ -472,67 +536,80 @@ export default function DashboardPage() {
           />
         ) : (
           <>
-            <Card style={{ marginBottom: 'var(--space-xl)', padding: '24px 32px' }}>
-              <div className="dashboard-stats-row" style={{ marginBottom: 0 }}>
-                {platforms.map((platform) => {
-                  const pc = PLATFORM_COLORS[platform.platform] || {};
-                  const meta = platformSyncStatus[platform.platform];
-                  const effectiveSyncState = meta?.status || platform.status || 'pending';
-                  const badgeCfg = SYNC_BADGE_MAP[effectiveSyncState] || SYNC_BADGE_MAP.pending;
+            <div className="dash-kpi-grid">
+              {platforms.map((platform) => {
+                const pc = PLATFORM_COLORS[platform.platform] || {};
+                const meta = platformSyncStatus[platform.platform];
+                const effectiveSyncState = meta?.status || platform.status || 'pending';
+                const badgeCfg = SYNC_BADGE_MAP[effectiveSyncState] || SYNC_BADGE_MAP.pending;
 
-                  let valueDisplay = '—';
-                  if (platform.rating !== null && platform.rating !== undefined) {
-                    valueDisplay = platform.rating.toLocaleString();
-                  } else if (platform.status === 'success') {
-                    valueDisplay = 'Unrated';
-                  }
+                let valueDisplay = '—';
+                if (platform.rating !== null && platform.rating !== undefined) {
+                  valueDisplay = platform.rating.toLocaleString();
+                } else if (platform.status === 'success') {
+                  valueDisplay = 'Unrated';
+                }
 
-                  return (
-                    <div key={platform.platform} className="dash-stat">
-                      <div className="dash-stat__value" style={{ color: pc.main }}>
-                        {valueDisplay}
-                      </div>
-                      <div
-                        className="dash-stat__label"
-                        style={{
-                          textTransform: 'capitalize',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          gap: '6px',
-                          flexWrap: 'wrap',
-                        }}
-                      >
-                        <span>{platform.platform}</span>
-                        <Badge variant={badgeCfg.variant} dot>
-                          {badgeCfg.label}
-                        </Badge>
-                      </div>
-                      <div style={{ fontSize: '0.72rem', color: 'var(--text-muted)', marginTop: '4px' }}>
-                        @{platform.handle}
-                        {platform.stale ? ' · stale' : ''}
-                      </div>
+                return (
+                  <Card key={platform.platform} padding="md" className="dash-kpi-card">
+                    <div className="dash-kpi-card__head">
+                      <span className="dash-kpi-card__label">
+                        <span className={`platform-pill__dot ${platform.platform}`} aria-hidden="true" />
+                        <span>{pc.label || platform.platform}</span>
+                      </span>
+                      <Badge variant={badgeCfg.variant} dot>
+                        {badgeCfg.label}
+                      </Badge>
                     </div>
-                  );
-                })}
-                <div className="dash-stat">
-                  <div className="dash-stat__value" style={{ color: '#34d399' }}>
-                    {maxRating !== null ? maxRating.toLocaleString() : '—'}
-                  </div>
-                  <div className="dash-stat__label">Highest Rating</div>
+                    <div
+                      className="dash-kpi-card__value"
+                      style={{ color: pc.main || 'var(--text-primary)' }}
+                    >
+                      {valueDisplay}
+                    </div>
+                    <div className="dash-kpi-card__foot">
+                      <span>@{platform.handle}</span>
+                      {platform.maxRating !== null && platform.maxRating !== undefined && (
+                        <span>Peak {platform.maxRating.toLocaleString()}</span>
+                      )}
+                      {platform.stale && <Badge variant="warning">Stale</Badge>}
+                    </div>
+                  </Card>
+                );
+              })}
+
+              <Card padding="md" className="dash-kpi-card">
+                <div className="dash-kpi-card__head">
+                  <span className="dash-kpi-card__label">Highest Rating</span>
+                  <AwardIcon size={15} className="dash-kpi-card__icon" />
                 </div>
-                <div className="dash-stat">
-                  <div className="dash-stat__value" style={{ color: '#fbbf24' }}>
-                    {totalContests.toLocaleString()}
-                  </div>
-                  <div className="dash-stat__label">Contests Recorded</div>
+                <div className="dash-kpi-card__value dash-kpi-card__value--positive">
+                  {maxRating !== null ? maxRating.toLocaleString() : '—'}
                 </div>
-              </div>
-            </Card>
+                <div className="dash-kpi-card__foot">
+                  <span>
+                    {bestRank !== null ? `Best rank #${bestRank.toLocaleString()}` : 'Across connected platforms'}
+                  </span>
+                </div>
+              </Card>
+
+              <Card padding="md" className="dash-kpi-card">
+                <div className="dash-kpi-card__head">
+                  <span className="dash-kpi-card__label">Contests Recorded</span>
+                  <ActivityIcon size={15} className="dash-kpi-card__icon" />
+                </div>
+                <div className="dash-kpi-card__value dash-kpi-card__value--gold">
+                  {totalContests.toLocaleString()}
+                </div>
+                <div className="dash-kpi-card__foot">
+                  <span>{ratedContestsCount.toLocaleString()} rated entries</span>
+                </div>
+              </Card>
+            </div>
 
             {totalContests === 0 ? (
               <EmptyState
-                icon={refreshingInBackground ? '⏳' : '📈'}
+                icon={refreshingInBackground ? <ClockIcon size={32} /> : <BarChartIcon size={32} />}
                 title={
                   refreshingInBackground
                     ? 'Syncing initial contest history'
@@ -549,96 +626,80 @@ export default function DashboardPage() {
                     onClick={handleSync}
                     loading={syncing}
                     disabled={syncing}
+                    leftIcon={!syncing ? <RefreshIcon size={14} /> : null}
                   >
-                    {syncing ? 'Syncing...' : '🔄 Sync Data'}
+                    {syncing ? 'Syncing...' : 'Sync Data'}
                   </Button>
                 }
               />
             ) : (
               <>
                 {chartData.length > 0 ? (
-                  <Card style={{ marginBottom: 'var(--space-xl)' }}>
-                    <div className="card-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
+                  <Card className="dash-chart-card">
+                    <div className="card-header dash-chart-header">
                       <div>
                         <h2 className="card-title">Multi-Platform Rating History</h2>
-                        <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                        <p className="card-subtitle">
                           {chartData.length} rated contest{chartData.length === 1 ? '' : 's'}
-                        </span>
+                        </p>
                       </div>
-                      <div className="graph-toggles" style={{ marginLeft: 'auto' }}>
+                      <div className="graph-toggles" role="group" aria-label="Toggle rating curves">
                         {platforms.some((p) => p.platform === 'codeforces') && (
                           <button
                             type="button"
+                            aria-pressed={visibleGraphs.codeforces}
                             className={`graph-toggle codeforces ${visibleGraphs.codeforces ? 'active' : ''}`}
                             onClick={() => toggleGraph('codeforces')}
                           >
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#a78bfa', display: 'inline-block' }} />
-                            Codeforces
+                            <span className="platform-pill__dot codeforces" aria-hidden="true" />
+                            <span>Codeforces</span>
                           </button>
                         )}
                         {platforms.some((p) => p.platform === 'leetcode') && (
                           <button
                             type="button"
+                            aria-pressed={visibleGraphs.leetcode}
                             className={`graph-toggle leetcode ${visibleGraphs.leetcode ? 'active' : ''}`}
                             onClick={() => toggleGraph('leetcode')}
                           >
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#f0a030', display: 'inline-block' }} />
-                            LeetCode
+                            <span className="platform-pill__dot leetcode" aria-hidden="true" />
+                            <span>LeetCode</span>
                           </button>
                         )}
                         {platforms.some((p) => p.platform === 'codechef') && (
                           <button
                             type="button"
+                            aria-pressed={visibleGraphs.codechef}
                             className={`graph-toggle codechef ${visibleGraphs.codechef ? 'active' : ''}`}
                             onClick={() => toggleGraph('codechef')}
                           >
-                            <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#22d3ee', display: 'inline-block' }} />
-                            CodeChef
+                            <span className="platform-pill__dot codechef" aria-hidden="true" />
+                            <span>CodeChef</span>
                           </button>
                         )}
                       </div>
                     </div>
-                    <ResponsiveContainer width="100%" height={340}>
+                    <ResponsiveContainer width="100%" height={330}>
                       <LineChart data={chartData}>
-                        <defs>
-                          <linearGradient id="cfGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="#6c5ce7" />
-                            <stop offset="100%" stopColor="#a78bfa" />
-                          </linearGradient>
-                          <linearGradient id="lcGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="#e09000" />
-                            <stop offset="100%" stopColor="#f0c060" />
-                          </linearGradient>
-                          <linearGradient id="ccGrad" x1="0" y1="0" x2="1" y2="0">
-                            <stop offset="0%" stopColor="#0891b2" />
-                            <stop offset="100%" stopColor="#22d3ee" />
-                          </linearGradient>
-                        </defs>
-                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(124,92,252,0.08)" />
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--chart-grid)" />
                         <XAxis
                           dataKey="name"
-                          tick={{ fill: '#5a6a85', fontSize: 11 }}
+                          tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
                           interval={Math.max(0, Math.ceil(chartData.length / 8) - 1)}
-                          axisLine={{ stroke: 'rgba(124,92,252,0.1)' }}
+                          axisLine={{ stroke: 'var(--chart-grid)' }}
                           tickLine={false}
                         />
                         <YAxis
-                          tick={{ fill: '#5a6a85', fontSize: 11 }}
+                          tick={{ fill: 'var(--chart-axis)', fontSize: 11 }}
                           domain={['auto', 'auto']}
-                          axisLine={{ stroke: 'rgba(124,92,252,0.1)' }}
+                          axisLine={{ stroke: 'var(--chart-grid)' }}
                           tickLine={false}
                         />
                         <Tooltip
                           labelFormatter={(_label, payload) => payload?.[0]?.payload?.fullDate || _label}
-                          contentStyle={{
-                            background: 'rgba(15, 20, 45, 0.95)',
-                            border: '1px solid rgba(124,92,252,0.2)',
-                            borderRadius: '12px',
-                            color: '#eef2ff',
-                            fontSize: '0.82rem',
-                            boxShadow: '0 8px 32px rgba(0,0,0,0.4)',
-                            backdropFilter: 'blur(12px)',
-                          }}
+                          contentStyle={CHART_TOOLTIP_STYLE}
+                          labelStyle={{ color: 'var(--text-secondary)', fontWeight: 600, marginBottom: '4px' }}
+                          itemStyle={{ color: 'var(--text-primary)' }}
                         />
                         <Legend />
                         {visibleGraphs.codeforces && (
@@ -646,11 +707,20 @@ export default function DashboardPage() {
                             type="monotone"
                             dataKey="codeforces"
                             name="Codeforces"
-                            stroke="url(#cfGrad)"
-                            strokeWidth={2.5}
-                            dot={ratedCountByPlatform.codeforces <= 1 ? { r: 4, fill: '#a78bfa' } : false}
+                            stroke="var(--chart-codeforces)"
+                            strokeWidth={2.25}
+                            dot={
+                              ratedCountByPlatform.codeforces <= 1
+                                ? { r: 4, fill: 'var(--chart-codeforces)' }
+                                : false
+                            }
                             connectNulls={false}
-                            activeDot={{ r: 5, fill: '#a78bfa', stroke: '#6c5ce7', strokeWidth: 2 }}
+                            activeDot={{
+                              r: 5,
+                              fill: 'var(--chart-codeforces)',
+                              stroke: 'var(--bg-surface)',
+                              strokeWidth: 2,
+                            }}
                           />
                         )}
                         {visibleGraphs.leetcode && (
@@ -658,11 +728,20 @@ export default function DashboardPage() {
                             type="monotone"
                             dataKey="leetcode"
                             name="LeetCode"
-                            stroke="url(#lcGrad)"
-                            strokeWidth={2.5}
-                            dot={ratedCountByPlatform.leetcode <= 1 ? { r: 4, fill: '#f0c060' } : false}
+                            stroke="var(--chart-leetcode)"
+                            strokeWidth={2.25}
+                            dot={
+                              ratedCountByPlatform.leetcode <= 1
+                                ? { r: 4, fill: 'var(--chart-leetcode)' }
+                                : false
+                            }
                             connectNulls={false}
-                            activeDot={{ r: 5, fill: '#f0c060', stroke: '#e09000', strokeWidth: 2 }}
+                            activeDot={{
+                              r: 5,
+                              fill: 'var(--chart-leetcode)',
+                              stroke: 'var(--bg-surface)',
+                              strokeWidth: 2,
+                            }}
                           />
                         )}
                         {visibleGraphs.codechef && (
@@ -670,20 +749,29 @@ export default function DashboardPage() {
                             type="monotone"
                             dataKey="codechef"
                             name="CodeChef"
-                            stroke="url(#ccGrad)"
-                            strokeWidth={2.5}
-                            dot={ratedCountByPlatform.codechef <= 1 ? { r: 4, fill: '#22d3ee' } : false}
+                            stroke="var(--chart-codechef)"
+                            strokeWidth={2.25}
+                            dot={
+                              ratedCountByPlatform.codechef <= 1
+                                ? { r: 4, fill: 'var(--chart-codechef)' }
+                                : false
+                            }
                             connectNulls={false}
-                            activeDot={{ r: 5, fill: '#22d3ee', stroke: '#0891b2', strokeWidth: 2 }}
+                            activeDot={{
+                              r: 5,
+                              fill: 'var(--chart-codechef)',
+                              stroke: 'var(--bg-surface)',
+                              strokeWidth: 2,
+                            }}
                           />
                         )}
                       </LineChart>
                     </ResponsiveContainer>
                   </Card>
                 ) : (
-                  <Card style={{ marginBottom: 'var(--space-xl)' }}>
-                    <h2 className="card-title" style={{ marginBottom: '8px' }}>Multi-Platform Rating History</h2>
-                    <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem', marginBottom: 0 }}>
+                  <Card className="dash-chart-card">
+                    <h2 className="card-title">Multi-Platform Rating History</h2>
+                    <p className="card-subtitle">
                       Your recorded contests are currently unrated; rating trends will appear after a rated contest.
                     </p>
                   </Card>
@@ -691,11 +779,17 @@ export default function DashboardPage() {
 
                 <div className="submissions-grid">
                   {recentContests.length > 0 && (
-                    <Card>
-                      <div className="card-header">
-                        <h2 className="card-title">Recent Contests</h2>
+                    <Card padding="none" className="dash-recent-card">
+                      <div className="card-header dash-recent-card__header">
+                        <div>
+                          <h2 className="card-title">Recent Contests</h2>
+                          <p className="card-subtitle">Latest {recentContests.length} entries across platforms</p>
+                        </div>
+                        <Link to="/contests" className="dash-card-link">
+                          View all
+                        </Link>
                       </div>
-                      <div className="table-wrapper" style={{ border: 'none', background: 'transparent' }}>
+                      <div className="table-wrapper dash-recent-table">
                         <table>
                           <thead>
                             <tr>
@@ -710,31 +804,22 @@ export default function DashboardPage() {
                             {recentContests.map((h, i) => (
                               <tr key={`${h.platform}-${h.contestId || i}`}>
                                 <td>
-                                  <PlatformBadge platform={h.platform} showDot={false} />
+                                  <PlatformBadge platform={h.platform} />
                                 </td>
-                                <td
-                                  title={h.contestName}
-                                  style={{
-                                    maxWidth: '200px',
-                                    overflow: 'hidden',
-                                    textOverflow: 'ellipsis',
-                                    whiteSpace: 'nowrap',
-                                    fontWeight: 500,
-                                  }}
-                                >
+                                <td title={h.contestName} className="dash-contest-name-cell">
                                   {h.contestName}
                                 </td>
-                                <td style={{ fontSize: '0.8rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>
+                                <td className="dash-date-cell">
                                   {new Date(h.timestamp).toLocaleDateString('en-US', {
                                     month: 'short',
                                     day: 'numeric',
                                     year: 'numeric',
                                   })}
                                 </td>
-                                <td style={{ fontWeight: 600 }}>
+                                <td className="dash-numeric-cell">
                                   {h.rank !== null && h.rank > 0 ? `#${h.rank.toLocaleString()}` : '—'}
                                 </td>
-                                <td>
+                                <td className="dash-numeric-cell">
                                   <span className={`rating-value ${h.platform}`}>
                                     {h.rating !== null ? h.rating.toLocaleString() : '—'}
                                   </span>
@@ -748,11 +833,14 @@ export default function DashboardPage() {
                   )}
 
                   {contestsPerPlatform.length > 0 && (
-                    <Card style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center' }}>
-                      <h2 className="card-title" style={{ marginBottom: '16px', alignSelf: 'flex-start' }}>
-                        Contests Breakdown
-                      </h2>
-                      <div style={{ position: 'relative', width: '220px', height: '220px' }}>
+                    <Card className="dash-breakdown-card">
+                      <div className="card-header">
+                        <div>
+                          <h2 className="card-title">Contests Breakdown</h2>
+                          <p className="card-subtitle">Share by connected platform</p>
+                        </div>
+                      </div>
+                      <div className="dash-donut-wrap">
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
                             <Pie
@@ -760,52 +848,44 @@ export default function DashboardPage() {
                               cx="50%"
                               cy="50%"
                               innerRadius={60}
-                              outerRadius={95}
-                              paddingAngle={4}
+                              outerRadius={92}
+                              paddingAngle={3}
                               dataKey="value"
                               stroke="none"
                             >
                               {contestsPerPlatform.map((entry, index) => (
                                 <Cell
                                   key={entry.name}
-                                  fill={PLATFORM_COLORS[entry.platform]?.main || DONUT_COLORS[index % DONUT_COLORS.length]}
+                                  fill={PLATFORM_COLORS[entry.platform]?.stroke || DONUT_COLORS[index % DONUT_COLORS.length]}
                                 />
                               ))}
                             </Pie>
                             <Tooltip
-                              contentStyle={{
-                                background: 'rgba(15, 20, 45, 0.95)',
-                                border: '1px solid rgba(124,92,252,0.2)',
-                                borderRadius: '10px',
-                                color: '#eef2ff',
-                                fontSize: '0.82rem',
-                              }}
+                              contentStyle={CHART_TOOLTIP_STYLE}
+                              itemStyle={{ color: 'var(--text-primary)' }}
                             />
                           </PieChart>
                         </ResponsiveContainer>
-                        <div style={{
-                          position: 'absolute',
-                          top: '50%',
-                          left: '50%',
-                          transform: 'translate(-50%, -50%)',
-                          textAlign: 'center',
-                        }}>
-                          <div style={{ fontFamily: "'Outfit', sans-serif", fontSize: '1.6rem', fontWeight: 800, color: 'var(--text-primary)' }}>
-                            {totalContests}
-                          </div>
-                          <div style={{ fontSize: '0.7rem', color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-                            Total
-                          </div>
+                        <div className="dash-donut-center">
+                          <div className="dash-donut-center__value">{totalContests}</div>
+                          <div className="dash-donut-center__label">Total</div>
                         </div>
                       </div>
-                      <div style={{ display: 'flex', gap: '16px', marginTop: '16px', flexWrap: 'wrap', justifyContent: 'center' }}>
+                      <div className="dash-breakdown-legend">
                         {contestsPerPlatform.map((d) => {
                           const pc = PLATFORM_COLORS[d.platform] || {};
                           return (
-                            <div key={d.name} style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '0.78rem' }}>
-                              <span style={{ width: 10, height: 10, borderRadius: '50%', background: pc.main, display: 'inline-block' }} />
-                              <span style={{ color: 'var(--text-secondary)' }}>{d.name}</span>
-                              <span style={{ fontWeight: 700, color: pc.main }}>{d.value}</span>
+                            <div key={d.name} className="dash-breakdown-item">
+                              <span className="dash-breakdown-item__label">
+                                <span className={`platform-pill__dot ${d.platform}`} aria-hidden="true" />
+                                <span>{d.name}</span>
+                              </span>
+                              <span
+                                className="dash-breakdown-item__value"
+                                style={{ color: pc.main || 'var(--text-primary)' }}
+                              >
+                                {d.value}
+                              </span>
                             </div>
                           );
                         })}
