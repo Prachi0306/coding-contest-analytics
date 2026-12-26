@@ -26,6 +26,103 @@ import {
 
 const REC_PAGE_LIMIT = 10;
 
+function SvgIcon({ size = 16, className = '', children }) {
+  return (
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.85"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      {children}
+    </svg>
+  );
+}
+
+function CodeSvg({ size = 24 }) {
+  return (
+    <SvgIcon size={size}>
+      <polyline points="16 18 22 12 16 6" />
+      <polyline points="8 6 2 12 8 18" />
+    </SvgIcon>
+  );
+}
+
+function RefreshSvg({ size = 14 }) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+      <path d="M3 3v5h5" />
+      <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+      <path d="M16 16h5v5" />
+    </SvgIcon>
+  );
+}
+
+function CheckCircleSvg({ size = 16 }) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" />
+      <polyline points="22 4 12 14.01 9 11.01" />
+    </SvgIcon>
+  );
+}
+
+function AlertCircleSvg({ size = 16 }) {
+  return (
+    <SvgIcon size={size}>
+      <circle cx="12" cy="12" r="10" />
+      <line x1="12" x2="12" y1="8" y2="12" />
+      <line x1="12" x2="12.01" y1="16" y2="16" />
+    </SvgIcon>
+  );
+}
+
+function ClockSvg({ size = 16 }) {
+  return (
+    <SvgIcon size={size}>
+      <circle cx="12" cy="12" r="10" />
+      <polyline points="12 6 12 12 16 14" />
+    </SvgIcon>
+  );
+}
+
+function BarChartSvg({ size = 16 }) {
+  return (
+    <SvgIcon size={size}>
+      <line x1="18" x2="18" y1="20" y2="10" />
+      <line x1="12" x2="12" y1="20" y2="4" />
+      <line x1="6" x2="6" y1="20" y2="14" />
+    </SvgIcon>
+  );
+}
+
+function ExternalLinkSvg({ size = 13 }) {
+  return (
+    <SvgIcon size={size}>
+      <path d="M15 3h6v6" />
+      <path d="M10 14 21 3" />
+      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+    </SvgIcon>
+  );
+}
+
+function SearchSvg({ size = 15, className = '' }) {
+  return (
+    <SvgIcon size={size} className={className}>
+      <circle cx="11" cy="11" r="8" />
+      <path d="m21 21-4.3-4.3" />
+    </SvgIcon>
+  );
+}
+
 export default function UpsolvePage() {
   const toast = useToast();
 
@@ -339,7 +436,6 @@ export default function UpsolvePage() {
       contestsRef.current = fetchedContests;
       setStats(statsRes?.data || null);
       setHasLoadedInitial(true);
-      // Fresh state on load/refresh: never preselect a contest or trigger a global queue fetch
     } catch (err) {
       if (!mountedRef.current || reqSeq !== initialSeqRef.current) return;
       setInitialError(err?.message || 'Failed to load upsolve tracker.');
@@ -370,7 +466,6 @@ export default function UpsolvePage() {
     setListError('');
     setPlatformContests([]);
 
-    // Immediately clear previous contest analysis and queue so stale problems never stay visible
     selectedContestRef.current = null;
     setSelectedContest(null);
     setUpsolveData(null);
@@ -631,17 +726,28 @@ export default function UpsolvePage() {
   const activePlatformLabel =
     UPSOLVE_PLATFORMS.find((p) => p.key === selectedPlatform)?.label || selectedPlatform;
 
+  const solvedCount =
+    (upsolveData?.solvedDuringContest?.length || 0) + (upsolveData?.upsolvedAfter?.length || 0);
+  const progressPct =
+    upsolveData?.totalProblems > 0
+      ? Math.min(100, Math.round((solvedCount / upsolveData.totalProblems) * 100))
+      : 0;
+
   return (
     <div className="page">
       <div className="container">
         <div className="section-header">
           <div>
-            <h1 className="section-title">Upsolve Tracker</h1>
+            <h1 className="page-heading">Upsolve Tracker</h1>
             <p className="section-subtitle">
-              Track problems you solved during contests and upsolve the rest.
+              Track problems solved during contests and systematically upsolve pending tasks.
             </p>
           </div>
-          <span style={{ fontSize: '2.5rem' }} aria-hidden="true">🧩</span>
+          {stats && (
+            <Badge variant="info">
+              {stats.totalContests} tracked contest{stats.totalContests === 1 ? '' : 's'}
+            </Badge>
+          )}
         </div>
 
         <ErrorBanner message={initialError} onRetry={fetchInitial} retrying={loading} />
@@ -651,63 +757,54 @@ export default function UpsolvePage() {
         ) : (initialError && !hasLoadedInitial) ? null : (
           <>
             {stats && (
-              <div className="stats-grid" style={{ marginBottom: 'var(--space-xl)' }}>
-                <div className="stat-card">
-                  <div className="stat-card__icon" aria-hidden="true">📊</div>
-                  <div className="stat-card__label">Contests Tracked</div>
-                  <div className="stat-card__value stat-card__value--accent">
-                    {stats.totalContests}
+              <div className="dash-kpi-grid" aria-label="Upsolve overview metrics">
+                <Card padding="md" className="dash-kpi-card">
+                  <div className="dash-kpi-card__head">
+                    <span className="dash-kpi-card__label">Contests Tracked</span>
+                    <BarChartSvg size={15} />
                   </div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-card__icon" aria-hidden="true">✅</div>
-                  <div className="stat-card__label">Solved During Contest</div>
-                  <div className="stat-card__value stat-card__value--positive">
+                  <div className="dash-kpi-card__value">{stats.totalContests}</div>
+                </Card>
+
+                <Card padding="md" className="dash-kpi-card">
+                  <div className="dash-kpi-card__head">
+                    <span className="dash-kpi-card__label">Solved During Contest</span>
+                    <CheckCircleSvg size={15} />
+                  </div>
+                  <div className="dash-kpi-card__value dash-kpi-card__value--positive">
                     {stats.totalSolvedDuringContest}
                   </div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-card__icon" aria-hidden="true">🔄</div>
-                  <div className="stat-card__label">Upsolved After</div>
-                  <div className="stat-card__value stat-card__value--cyan">
+                </Card>
+
+                <Card padding="md" className="dash-kpi-card">
+                  <div className="dash-kpi-card__head">
+                    <span className="dash-kpi-card__label">Upsolved After</span>
+                    <RefreshSvg size={15} />
+                  </div>
+                  <div className="dash-kpi-card__value upsolve-kpi-value--cyan">
                     {stats.totalUpsolved}
                   </div>
-                </div>
-                <div className="stat-card">
-                  <div className="stat-card__icon" aria-hidden="true">❌</div>
-                  <div className="stat-card__label">Unsolved</div>
-                  <div className="stat-card__value stat-card__value--negative">
+                </Card>
+
+                <Card padding="md" className="dash-kpi-card">
+                  <div className="dash-kpi-card__head">
+                    <span className="dash-kpi-card__label">Unsolved</span>
+                    <AlertCircleSvg size={15} />
+                  </div>
+                  <div className="dash-kpi-card__value upsolve-kpi-value--red">
                     {stats.totalUnsolved}
                   </div>
-                </div>
+                </Card>
               </div>
             )}
 
             {/* Platform + Contest Selection Card */}
-            <Card
-              className="card--dropdown-container"
-              style={{
-                marginBottom: 'var(--space-xl)',
-                padding: '20px 24px',
-                position: 'relative',
-                zIndex: 30,
-              }}
-            >
+            <Card className="upsolve-selector-card">
               <div className="upsolve-track-header">
                 <div>
-                  <h2
-                    style={{
-                      fontFamily: 'var(--font-display)',
-                      fontSize: '1.1rem',
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                      marginBottom: '2px',
-                    }}
-                  >
-                    Analyze a Past Contest
-                  </h2>
-                  <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                    Select a past contest to review its problems and track your upsolve progress.
+                  <h2 className="card-title">Analyze a Past Contest</h2>
+                  <p className="card-subtitle">
+                    Select a platform and ended contest to inspect its problems and contest-scoped queue.
                   </p>
                 </div>
 
@@ -721,7 +818,6 @@ export default function UpsolvePage() {
                     options={UPSOLVE_PLATFORMS.map((p) => ({
                       value: p.key,
                       label: p.label,
-                      icon: p.icon,
                     }))}
                     minWidth="160px"
                   />
@@ -765,8 +861,9 @@ export default function UpsolvePage() {
                     onClick={handleSyncContest}
                     loading={syncingContest}
                     disabled={!selectedPlatform || !selectedContestToSync || syncingContest}
+                    leftIcon={!syncingContest ? <RefreshSvg size={14} /> : null}
                   >
-                    {syncingContest ? 'Syncing...' : '🔄 Sync'}
+                    {syncingContest ? 'Syncing...' : 'Sync'}
                   </Button>
                 </div>
               </div>
@@ -777,45 +874,26 @@ export default function UpsolvePage() {
                   message={platformContestsError}
                   onRetry={() => fetchContestsForPlatform(selectedPlatform)}
                   retrying={loadingPlatformContests}
-                  style={{ marginTop: '12px' }}
+                  className="upsolve-inline-banner"
                 />
               )}
 
               <Alert
                 variant="error"
                 onDismiss={syncError ? () => setSyncError('') : null}
-                style={{ marginTop: '12px', fontSize: '0.82rem' }}
+                className="upsolve-inline-banner"
               >
                 {syncError}
               </Alert>
             </Card>
 
-            {/* Recommended Unsolved Queue */}
+            {/* Contest-Scoped Upsolve Queue */}
             <section className="contest-section" id="upsolve-recommendations-section">
-              <Card style={{ marginBottom: 'var(--space-xl)', padding: '20px 24px' }}>
-                <div
-                  style={{
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'flex-start',
-                    gap: '12px',
-                    flexWrap: 'wrap',
-                    marginBottom: '16px',
-                  }}
-                >
+              <Card>
+                <div className="upsolve-queue-header">
                   <div>
-                    <h2
-                      style={{
-                        fontFamily: 'var(--font-display)',
-                        fontSize: '1.1rem',
-                        fontWeight: 600,
-                        color: 'var(--text-primary)',
-                        marginBottom: '2px',
-                      }}
-                    >
-                      Upsolve Queue
-                    </h2>
-                    <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
+                    <h2 className="card-title">Upsolve Queue</h2>
+                    <p className="card-subtitle">
                       Unsolved problems from the currently selected contest.
                     </p>
                   </div>
@@ -825,219 +903,215 @@ export default function UpsolvePage() {
                 {!selectedContest ? (
                   <EmptyState
                     compact
-                    icon="🧩"
+                    icon={<CodeSvg size={28} />}
                     title="No contest selected"
                     description="Select a platform and contest to view upsolve problems."
                   />
                 ) : (
                   <>
-                <form
-                  onSubmit={handleRecSearch}
-                  className="search-box"
-                  style={{
-                    display: 'flex',
-                    gap: '8px',
-                    flexWrap: 'wrap',
-                    alignItems: 'center',
-                    marginBottom: '16px',
-                  }}
-                >
-                  <CustomDropdown
-                    id="upsolve-rec-platform"
-                    aria-label="Filter recommendations by platform"
-                    value={recPlatform}
-                    onChange={(val) => {
-                      setRecPlatform(val);
-                      setRecPage(1);
-                    }}
-                    options={UPSOLVE_RECOMMENDATION_PLATFORM_OPTIONS}
-                    minWidth="145px"
-                  />
-                  <CustomDropdown
-                    id="upsolve-rec-status"
-                    aria-label="Filter recommendations by status"
-                    value={recStatus}
-                    onChange={(val) => {
-                      setRecStatus(val);
-                      setRecPage(1);
-                    }}
-                    options={UPSOLVE_STATUS_OPTIONS}
-                    minWidth="175px"
-                  />
-                  <CustomDropdown
-                    id="upsolve-rec-difficulty"
-                    aria-label="Filter recommendations by difficulty"
-                    value={recDifficulty}
-                    onChange={(val) => {
-                      setRecDifficulty(val);
-                      setRecPage(1);
-                    }}
-                    options={UPSOLVE_DIFFICULTY_OPTIONS}
-                    minWidth="165px"
-                  />
-                  <CustomDropdown
-                    id="upsolve-rec-sort"
-                    aria-label="Sort recommendations"
-                    value={recSortBy}
-                    onChange={(val) => {
-                      setRecSortBy(val);
-                      setRecPage(1);
-                    }}
-                    options={UPSOLVE_SORT_OPTIONS}
-                    minWidth="180px"
-                  />
-                  <input
-                    id="upsolve-rec-search"
-                    type="text"
-                    aria-label="Search recommended problems"
-                    placeholder="Search problem or contest..."
-                    value={recSearchInput}
-                    onChange={(e) => setRecSearchInput(e.target.value)}
-                    style={{ flex: '1', minWidth: '180px' }}
-                  />
-                  <Button type="submit" variant="primary" size="sm">
-                    Search
-                  </Button>
-                  {(recSearchInput || recAppliedSearch || recDifficulty || recStatus !== 'all') && (
-                    <Button type="button" variant="secondary" size="sm" onClick={handleClearRecSearch}>
-                      Clear
-                    </Button>
-                  )}
-                </form>
-
-                <ErrorBanner
-                  message={recError}
-                  onRetry={() => fetchRecommendations(latestRecQueryRef.current)}
-                  retrying={loadingRecs}
-                />
-
-                {loadingRecs ? (
-                  <PageLoader compact label="Loading upsolve recommendations..." />
-                ) : recError ? null : recommendations.length === 0 ? (
-                  recPagination.total > 0 && recPage > recPagination.totalPages ? (
-                    <EmptyState
-                      compact
-                      icon="📄"
-                      title="Page out of range"
-                      description={`Showing page ${recPage} of ${recPagination.totalPages}.`}
-                      action={
-                        <Button type="button" variant="primary" size="sm" onClick={() => setRecPage(1)}>
-                          Go to Page 1
-                        </Button>
-                      }
-                    />
-                  ) : (
-                    <EmptyState
-                      compact
-                      icon="✨"
-                      title="No matching upsolve recommendations"
-                      description={
-                        (recPlatform === 'leetcode' || recPlatform === 'codechef') &&
-                        !recAppliedSearch &&
-                        !recDifficulty &&
-                        recStatus === 'all'
-                          ? 'Automated submission history is unavailable for this platform. Problems you manually mark as unsolved will appear here.'
-                          : recAppliedSearch || recDifficulty || recStatus !== 'all' || recPlatform !== 'all'
-                            ? 'Try adjusting your filters or search query.'
-                            : 'All problems with verified submission history in this contest are solved.'
-                      }
-                    />
-                  )
-                ) : (
-                  <>
-                    <div className="upsolve-problem-list">
-                      {recommendations.map((prob) => {
-                        const platCfg = UPSOLVE_PLATFORMS.find((p) => p.key === prob.platform) || UPSOLVE_PLATFORMS[0];
-                        const toggleKey = `${String(prob.contestId)}:${String(prob.problemId)}`;
-                        const isToggling = togglingProblemKeys.has(toggleKey);
-                        const problemUrl = resolveProblemUrl(prob, {
-                          platform: prob.platform,
-                          contestId: prob.externalContestId,
-                        });
-                        const isAttemptedUnsolved = prob.status === 'unsolved';
-
-                        return (
-                          <div key={`${prob.contestId}-${prob.platform}-${prob.problemId}`} className="upsolve-problem-row">
-                            <div className="upsolve-problem-row__left">
-                              <PlatformBadge
-                                platform={prob.platform}
-                                showDot={false}
-                                label={`${platCfg.icon} ${platCfg.label}`}
-                                style={{ fontSize: '0.68rem', padding: '2px 8px' }}
-                              />
-                              {prob.index && <span className="upsolve-problem-index">{prob.index}</span>}
-                              {problemUrl ? (
-                                <a
-                                  href={problemUrl}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="upsolve-problem-name"
-                                  style={{ color: 'inherit', textDecoration: 'none' }}
-                                >
-                                  {prob.name} ↗
-                                </a>
-                              ) : (
-                                <span className="upsolve-problem-name">{prob.name}</span>
-                              )}
-                              <span style={{ fontSize: '0.74rem', color: 'var(--text-muted)' }}>
-                                ({prob.contestName})
-                              </span>
-                              {prob.difficulty && (
-                                <Badge variant="info" style={{ fontSize: '0.65rem' }}>
-                                  {prob.difficulty}
-                                </Badge>
-                              )}
-                              {prob.attempts > 0 && (
-                                <Badge variant="secondary" style={{ fontSize: '0.65rem' }}>
-                                  {prob.attempts} {prob.attempts === 1 ? 'Attempt' : 'Attempts'}
-                                </Badge>
-                              )}
-                            </div>
-                            <div className="upsolve-problem-row__right">
-                              <Badge variant={isAttemptedUnsolved ? 'negative' : 'secondary'}>
-                                {isAttemptedUnsolved ? 'Attempted' : 'Unattempted'}
-                              </Badge>
-                              <Button
-                                size="sm"
-                                variant="outline"
-                                loading={isToggling}
-                                disabled={isToggling}
-                                aria-label={`Mark ${prob.name} as solved`}
-                                onClick={() => handleToggleStatus(prob.contestId, prob.problemId, 'unsolved')}
-                              >
-                                Mark Solved
-                              </Button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    {recPagination.totalPages > 1 && (
-                      <div className="pagination" aria-label="Recommendations pagination" style={{ marginTop: '16px' }}>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={recPagination.page <= 1 || loadingRecs}
-                          onClick={() => setRecPage((p) => Math.max(1, p - 1))}
-                        >
-                          ← Prev
-                        </Button>
-                        <span style={{ fontSize: '0.82rem', color: 'var(--text-muted)', padding: '0 8px' }}>
-                          Page {recPagination.page} of {recPagination.totalPages}
-                        </span>
-                        <Button
-                          variant="secondary"
-                          size="sm"
-                          disabled={recPagination.page >= recPagination.totalPages || loadingRecs}
-                          onClick={() => setRecPage((p) => p + 1)}
-                        >
-                          Next →
-                        </Button>
+                    <form
+                      onSubmit={handleRecSearch}
+                      className="search-box upsolve-rec-toolbar"
+                    >
+                      <CustomDropdown
+                        id="upsolve-rec-platform"
+                        aria-label="Filter recommendations by platform"
+                        value={recPlatform}
+                        onChange={(val) => {
+                          setRecPlatform(val);
+                          setRecPage(1);
+                        }}
+                        options={UPSOLVE_RECOMMENDATION_PLATFORM_OPTIONS}
+                        minWidth="145px"
+                      />
+                      <CustomDropdown
+                        id="upsolve-rec-status"
+                        aria-label="Filter recommendations by status"
+                        value={recStatus}
+                        onChange={(val) => {
+                          setRecStatus(val);
+                          setRecPage(1);
+                        }}
+                        options={UPSOLVE_STATUS_OPTIONS}
+                        minWidth="175px"
+                      />
+                      <CustomDropdown
+                        id="upsolve-rec-difficulty"
+                        aria-label="Filter recommendations by difficulty"
+                        value={recDifficulty}
+                        onChange={(val) => {
+                          setRecDifficulty(val);
+                          setRecPage(1);
+                        }}
+                        options={UPSOLVE_DIFFICULTY_OPTIONS}
+                        minWidth="165px"
+                      />
+                      <CustomDropdown
+                        id="upsolve-rec-sort"
+                        aria-label="Sort recommendations"
+                        value={recSortBy}
+                        onChange={(val) => {
+                          setRecSortBy(val);
+                          setRecPage(1);
+                        }}
+                        options={UPSOLVE_SORT_OPTIONS}
+                        minWidth="180px"
+                      />
+                      <div className="search-input-wrap">
+                        <SearchSvg size={15} className="search-input-wrap__icon" />
+                        <input
+                          id="upsolve-rec-search"
+                          type="text"
+                          aria-label="Search recommended problems"
+                          placeholder="Search problem or contest..."
+                          value={recSearchInput}
+                          onChange={(e) => setRecSearchInput(e.target.value)}
+                        />
                       </div>
+                      <Button type="submit" variant="primary" size="sm">
+                        Search
+                      </Button>
+                      {(recSearchInput || recAppliedSearch || recDifficulty || recStatus !== 'all') && (
+                        <Button type="button" variant="secondary" size="sm" onClick={handleClearRecSearch}>
+                          Clear
+                        </Button>
+                      )}
+                    </form>
+
+                    <ErrorBanner
+                      message={recError}
+                      onRetry={() => fetchRecommendations(latestRecQueryRef.current)}
+                      retrying={loadingRecs}
+                    />
+
+                    {loadingRecs ? (
+                      <PageLoader compact label="Loading upsolve recommendations..." />
+                    ) : recError ? null : recommendations.length === 0 ? (
+                      recPagination.total > 0 && recPage > recPagination.totalPages ? (
+                        <EmptyState
+                          compact
+                          icon={<BarChartSvg size={28} />}
+                          title="Page out of range"
+                          description={`Showing page ${recPage} of ${recPagination.totalPages}.`}
+                          action={
+                            <Button type="button" variant="primary" size="sm" onClick={() => setRecPage(1)}>
+                              Go to Page 1
+                            </Button>
+                          }
+                        />
+                      ) : (
+                        <EmptyState
+                          compact
+                          icon={<CheckCircleSvg size={28} />}
+                          title="No matching upsolve recommendations"
+                          description={
+                            (recPlatform === 'leetcode' || recPlatform === 'codechef') &&
+                            !recAppliedSearch &&
+                            !recDifficulty &&
+                            recStatus === 'all'
+                              ? 'Automated submission history is unavailable for this platform. Problems you manually mark as unsolved will appear here.'
+                              : recAppliedSearch || recDifficulty || recStatus !== 'all' || recPlatform !== 'all'
+                                ? 'Try adjusting your filters or search query.'
+                                : 'All problems with verified submission history in this contest are solved.'
+                          }
+                        />
+                      )
+                    ) : (
+                      <>
+                        <div className="upsolve-problem-list">
+                          {recommendations.map((prob) => {
+                            const platCfg = UPSOLVE_PLATFORMS.find((p) => p.key === prob.platform) || UPSOLVE_PLATFORMS[0];
+                            const toggleKey = `${String(prob.contestId)}:${String(prob.problemId)}`;
+                            const isToggling = togglingProblemKeys.has(toggleKey);
+                            const problemUrl = resolveProblemUrl(prob, {
+                              platform: prob.platform,
+                              contestId: prob.externalContestId,
+                            });
+                            const isAttemptedUnsolved = prob.status === 'unsolved';
+
+                            return (
+                              <div key={`${prob.contestId}-${prob.platform}-${prob.problemId}`} className="upsolve-problem-row">
+                                <div className="upsolve-problem-row__left">
+                                  <PlatformBadge
+                                    platform={prob.platform}
+                                    label={platCfg.label}
+                                    className="upsolve-row-badge"
+                                  />
+                                  {prob.index && <span className="upsolve-problem-index">{prob.index}</span>}
+                                  {problemUrl ? (
+                                    <a
+                                      href={problemUrl}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="upsolve-problem-name contest-card-link"
+                                    >
+                                      <span>{prob.name}</span>
+                                      <ExternalLinkSvg size={12} />
+                                    </a>
+                                  ) : (
+                                    <span className="upsolve-problem-name">{prob.name}</span>
+                                  )}
+                                  {prob.contestName && (
+                                    <span className="upsolve-problem-contest-meta">
+                                      ({prob.contestName})
+                                    </span>
+                                  )}
+                                  {prob.difficulty && (
+                                    <Badge variant="info" className="upsolve-mini-badge">
+                                      {prob.difficulty}
+                                    </Badge>
+                                  )}
+                                  {prob.attempts > 0 && (
+                                    <Badge variant="secondary" className="upsolve-mini-badge">
+                                      {prob.attempts} {prob.attempts === 1 ? 'Attempt' : 'Attempts'}
+                                    </Badge>
+                                  )}
+                                </div>
+                                <div className="upsolve-problem-row__right">
+                                  <Badge variant={isAttemptedUnsolved ? 'negative' : 'secondary'}>
+                                    {isAttemptedUnsolved ? 'Attempted' : 'Unattempted'}
+                                  </Badge>
+                                  <Button
+                                    size="sm"
+                                    variant="outline"
+                                    loading={isToggling}
+                                    disabled={isToggling}
+                                    aria-label={`Mark ${prob.name} as solved`}
+                                    onClick={() => handleToggleStatus(prob.contestId, prob.problemId, 'unsolved')}
+                                  >
+                                    Mark Solved
+                                  </Button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        {recPagination.totalPages > 1 && (
+                          <div className="pagination" aria-label="Recommendations pagination">
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={recPagination.page <= 1 || loadingRecs}
+                              onClick={() => setRecPage((p) => Math.max(1, p - 1))}
+                            >
+                              ← Prev
+                            </Button>
+                            <span className="pagination__info">
+                              Page {recPagination.page} of {recPagination.totalPages}
+                            </span>
+                            <Button
+                              variant="secondary"
+                              size="sm"
+                              disabled={recPagination.page >= recPagination.totalPages || loadingRecs}
+                              onClick={() => setRecPage((p) => p + 1)}
+                            >
+                              Next →
+                            </Button>
+                          </div>
+                        )}
+                      </>
                     )}
-                  </>
-                )}
                   </>
                 )}
               </Card>
@@ -1048,11 +1122,10 @@ export default function UpsolvePage() {
               <div
                 role="tablist"
                 aria-label="Tracked contests"
-                style={{ marginBottom: 'var(--space-lg)', display: 'flex', gap: '8px', overflowX: 'auto', paddingBottom: '4px' }}
+                className="upsolve-tablist"
               >
                 {contests.map((c) => {
                   const isSelected = String(selectedContest) === String(c._id);
-                  const platCfg = UPSOLVE_PLATFORMS.find((p) => p.key === c.platform) || UPSOLVE_PLATFORMS[0];
                   return (
                     <Button
                       key={c._id}
@@ -1061,12 +1134,9 @@ export default function UpsolvePage() {
                       onClick={() => handleSelectContest(c._id, { userInitiated: true, contestPlatform: c.platform })}
                       variant={isSelected ? 'primary' : 'outline'}
                       size="sm"
-                      style={{
-                        whiteSpace: 'nowrap',
-                        borderColor: isSelected ? undefined : 'var(--border-color)',
-                      }}
+                      className="upsolve-tab-btn"
                     >
-                      <span aria-hidden="true">{platCfg.icon}</span>
+                      <span className={`platform-pill__dot ${String(c.platform || '').toLowerCase()}`} aria-hidden="true" />
                       <span>{c.name}</span>
                     </Button>
                   );
@@ -1084,11 +1154,16 @@ export default function UpsolvePage() {
               <PageLoader compact label="Loading problems..." />
             ) : listError ? null : upsolveData ? (
               <div className="upsolve-results">
-                <Card style={{ marginBottom: 'var(--space-lg)' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '8px', flexWrap: 'wrap', marginBottom: '8px' }}>
-                    <h3 style={{ fontFamily: 'var(--font-display)', fontWeight: 700, color: 'var(--text-primary)', margin: 0 }}>
-                      {upsolveData.contest?.name}
-                    </h3>
+                <Card className="upsolve-summary-card">
+                  <div className="upsolve-summary-card__head">
+                    <div>
+                      <h3 className="card-title">{upsolveData.contest?.name}</h3>
+                      {upsolveData.contest?.platform && (
+                        <div className="upsolve-summary-card__badges">
+                          <PlatformBadge platform={upsolveData.contest.platform} />
+                        </div>
+                      )}
+                    </div>
                     {activeContestLink && (
                       <Button
                         as="a"
@@ -1097,72 +1172,85 @@ export default function UpsolvePage() {
                         rel="noopener noreferrer"
                         variant="outline"
                         size="sm"
+                        rightIcon={<ExternalLinkSvg size={13} />}
                       >
                         View Contest
                       </Button>
                     )}
                   </div>
+
+                  {upsolveData.totalProblems > 0 && (
+                    <div className="upsolve-progress">
+                      <div className="upsolve-progress__track" aria-hidden="true">
+                        <div
+                          className="upsolve-progress__fill"
+                          style={{ width: `${progressPct}%` }}
+                        />
+                      </div>
+                      <span className="upsolve-progress__label">
+                        {solvedCount}/{upsolveData.totalProblems} completed ({progressPct}%)
+                      </span>
+                    </div>
+                  )}
+
                   {upsolveData.submissionHistoryAvailable === false ? (
-                    <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                      <span>📊 {upsolveData.totalProblems} total problems</span>
+                    <div className="upsolve-summary-stats">
+                      <span>{upsolveData.totalProblems} total problems</span>
                       {(upsolveData.upsolvedAfter?.length || 0) > 0 && (
-                        <span style={{ color: 'var(--accent-cyan)' }}>
-                          🔄 {upsolveData.upsolvedAfter.length} manually marked solved
+                        <span className="upsolve-stat--cyan">
+                          {upsolveData.upsolvedAfter.length} manually marked solved
                         </span>
                       )}
                       {(upsolveData.unsolved?.length || 0) > 0 && (
-                        <span style={{ color: 'var(--accent-red)' }}>
-                          ❌ {upsolveData.unsolved.length} manually marked unsolved
+                        <span className="upsolve-stat--red">
+                          {upsolveData.unsolved.length} manually marked unsolved
                         </span>
                       )}
-                      <span style={{ color: 'var(--text-muted)' }}>
-                        ❔ {upsolveData.unknownStatus?.length || 0} submission status unknown
+                      <span className="upsolve-stat--muted">
+                        {upsolveData.unknownStatus?.length || 0} submission status unknown
                       </span>
-                      <span style={{ color: 'var(--text-muted)' }}>
+                      <span className="upsolve-stat--muted">
                         (Automated submission history unavailable)
                       </span>
                     </div>
                   ) : upsolveData.participated !== false ? (
-                    <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.85rem', color: 'var(--text-secondary)' }}>
-                      <span>📊 {upsolveData.totalProblems} total problems</span>
-                      <span style={{ color: 'var(--accent-green)' }}>
-                        ✅ {upsolveData.solvedDuringContest?.length || 0} solved during contest
+                    <div className="upsolve-summary-stats">
+                      <span>{upsolveData.totalProblems} total problems</span>
+                      <span className="upsolve-stat--green">
+                        {upsolveData.solvedDuringContest?.length || 0} solved during contest
                       </span>
-                      <span style={{ color: 'var(--accent-cyan)' }}>
-                        🔄 {upsolveData.upsolvedAfter?.length || 0} upsolved
+                      <span className="upsolve-stat--cyan">
+                        {upsolveData.upsolvedAfter?.length || 0} upsolved
                       </span>
-                      <span style={{ color: 'var(--accent-red)' }}>
-                        ❌ {upsolveData.unsolved?.length || 0} unsolved
+                      <span className="upsolve-stat--red">
+                        {upsolveData.unsolved?.length || 0} unsolved
                       </span>
-                      <span style={{ color: 'var(--text-muted)' }}>
-                        ⚪ {upsolveData.unattempted?.length || 0} unattempted
+                      <span className="upsolve-stat--muted">
+                        {upsolveData.unattempted?.length || 0} unattempted
                       </span>
-                      <span style={{ color: 'var(--text-primary)' }}>
-                        📝 {(upsolveData.totalProblems || 0) - (upsolveData.unattempted?.length || 0) - (upsolveData.unknownStatus?.length || 0)} attempted
+                      <span>
+                        {(upsolveData.totalProblems || 0) - (upsolveData.unattempted?.length || 0) - (upsolveData.unknownStatus?.length || 0)} attempted
                       </span>
-                      <span style={{ color: 'var(--text-primary)', opacity: 0.8 }}>
+                      <span className="upsolve-stat--muted">
                         (Total Attempts: {upsolveData.totalAttempts || 0})
                       </span>
                     </div>
                   ) : (
-                    <div style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                      📊 {upsolveData.totalProblems} total problems — {upsolveData.contest?.platform || 'Contest'}
+                    <div className="upsolve-summary-stats upsolve-stat--muted">
+                      <span>{upsolveData.totalProblems} total problems — {upsolveData.contest?.platform || 'Contest'}</span>
                     </div>
                   )}
                 </Card>
 
                 {upsolveData.submissionHistoryAvailable === false && upsolveData.submissionHistoryReason && (
-                  <Alert variant="info" style={{ marginBottom: 'var(--space-md)' }}>
+                  <Alert variant="info">
                     {upsolveData.submissionHistoryReason}
                   </Alert>
                 )}
 
                 {upsolveData.submissionHistoryAvailable !== false && upsolveData.participated === false && upsolveData.totalProblems > 0 && (
-                  <Alert
-                    variant="info"
-                    style={{ marginBottom: 'var(--space-md)' }}
-                  >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+                  <Alert variant="info">
+                    <div className="upsolve-notice-row">
                       <span>No contest submissions were found for your active handle. You can still review problems and track upsolves manually below.</span>
                       {activeContestLink && (
                         <Button
@@ -1182,7 +1270,7 @@ export default function UpsolvePage() {
 
                 {!upsolveData.available ? (
                   <EmptyState
-                    icon="⚠️"
+                    icon={<AlertCircleSvg size={28} />}
                     title="Data Unavailable"
                     description={upsolveData.reason || 'This platform does not expose required contest data.'}
                   />
@@ -1191,7 +1279,7 @@ export default function UpsolvePage() {
                     {upsolveData.solvedDuringContest?.length > 0 && (
                       <ProblemSection
                         title="Solved During Contest"
-                        icon="✅"
+                        icon={<CheckCircleSvg size={16} />}
                         iconClass="upsolve-section-icon--green"
                         contest={upsolveData.contest}
                         problems={upsolveData.solvedDuringContest}
@@ -1205,7 +1293,7 @@ export default function UpsolvePage() {
                     {upsolveData.upsolvedAfter?.length > 0 && (
                       <ProblemSection
                         title="Upsolved After Contest"
-                        icon="🔄"
+                        icon={<RefreshSvg size={16} />}
                         iconClass="upsolve-section-icon--cyan"
                         contest={upsolveData.contest}
                         problems={upsolveData.upsolvedAfter}
@@ -1220,7 +1308,7 @@ export default function UpsolvePage() {
                     {upsolveData.unsolved?.length > 0 && (
                       <ProblemSection
                         title="Attempted & Unsolved"
-                        icon="❌"
+                        icon={<AlertCircleSvg size={16} />}
                         iconClass="upsolve-section-icon--red"
                         contest={upsolveData.contest}
                         problems={upsolveData.unsolved}
@@ -1235,7 +1323,7 @@ export default function UpsolvePage() {
                     {upsolveData.unattempted?.length > 0 && (
                       <ProblemSection
                         title="Unattempted Problems"
-                        icon="⚪"
+                        icon={<ClockSvg size={16} />}
                         iconClass="upsolve-section-icon--gray"
                         contest={upsolveData.contest}
                         problems={upsolveData.unattempted}
@@ -1250,7 +1338,7 @@ export default function UpsolvePage() {
                     {upsolveData.unknownStatus?.length > 0 && (
                       <ProblemSection
                         title="Submission Status Unknown (Manual Tracking)"
-                        icon="❔"
+                        icon={<ClockSvg size={16} />}
                         iconClass="upsolve-section-icon--gray"
                         contest={upsolveData.contest}
                         problems={upsolveData.unknownStatus}
@@ -1264,7 +1352,7 @@ export default function UpsolvePage() {
 
                     {upsolveData.totalProblems === 0 && (
                       <EmptyState
-                        icon="📋"
+                        icon={<BarChartSvg size={28} />}
                         title="No problems registered"
                         description="This contest doesn't have any problems added yet."
                       />
@@ -1274,13 +1362,13 @@ export default function UpsolvePage() {
               </div>
             ) : selectedContest ? (
               <EmptyState
-                icon="📋"
+                icon={<BarChartSvg size={28} />}
                 title="No problems loaded"
                 description="Click Sync above or select another contest to view upsolve problems."
               />
             ) : (
               <EmptyState
-                icon="🧩"
+                icon={<CodeSvg size={28} />}
                 title="Select a platform and contest"
                 description="Select a platform and contest to view upsolve problems."
               />
@@ -1305,7 +1393,7 @@ function ProblemSection({
   toggleLabel,
 }) {
   return (
-    <Card style={{ marginBottom: 'var(--space-md)' }}>
+    <Card className="upsolve-problem-section">
       <div className="upsolve-section-header">
         <span className={`upsolve-section-icon ${iconClass}`} aria-hidden="true">{icon}</span>
         <h3 className="upsolve-section-title">{title}</h3>
@@ -1328,21 +1416,21 @@ function ProblemSection({
                     href={problemUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="upsolve-problem-name"
-                    style={{ color: 'inherit', textDecoration: 'none' }}
+                    className="upsolve-problem-name contest-card-link"
                   >
-                    {problem.name} ↗
+                    <span>{problem.name}</span>
+                    <ExternalLinkSvg size={12} />
                   </a>
                 ) : (
                   <span className="upsolve-problem-name">{problem.name}</span>
                 )}
                 {problem.difficulty && (
-                  <Badge variant="info" style={{ fontSize: '0.65rem' }}>
+                  <Badge variant="info" className="upsolve-mini-badge">
                     {problem.difficulty}
                   </Badge>
                 )}
                 {problem.attempts > 0 && (
-                  <Badge variant="secondary" style={{ fontSize: '0.65rem' }}>
+                  <Badge variant="secondary" className="upsolve-mini-badge">
                     {problem.attempts} {problem.attempts === 1 ? 'Attempt' : 'Attempts'}
                   </Badge>
                 )}

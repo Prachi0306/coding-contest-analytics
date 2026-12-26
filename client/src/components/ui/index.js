@@ -50,4 +50,8 @@ export {
   GlobeIcon,
   ActivityIcon,
   AwardIcon,
+  EditIcon,
+  CameraIcon,
+  LayersIcon,
+  TargetIcon,
 } from './Icons';

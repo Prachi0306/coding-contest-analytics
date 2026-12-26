@@ -1,16 +1,16 @@
 import { resolveContestUrl } from './contestUtils';
 
 export const UPSOLVE_PLATFORMS = [
-  { key: 'codeforces', label: 'Codeforces', icon: '🟣', color: '#a78bfa' },
-  { key: 'leetcode', label: 'LeetCode', icon: '🟡', color: '#f0a030' },
-  { key: 'codechef', label: 'CodeChef', icon: '🔵', color: '#22d3ee' },
+  { key: 'codeforces', label: 'Codeforces', color: 'var(--color-codeforces-text)' },
+  { key: 'leetcode', label: 'LeetCode', color: 'var(--color-leetcode)' },
+  { key: 'codechef', label: 'CodeChef', color: 'var(--color-codechef-text)' },
 ];
 
 export const UPSOLVE_RECOMMENDATION_PLATFORM_OPTIONS = [
-  { value: 'all', label: 'All Platforms', icon: '🌐' },
-  { value: 'codeforces', label: 'Codeforces', icon: '🟣' },
-  { value: 'leetcode', label: 'LeetCode', icon: '🟡' },
-  { value: 'codechef', label: 'CodeChef', icon: '🔵' },
+  { value: 'all', label: 'All Platforms' },
+  { value: 'codeforces', label: 'Codeforces' },
+  { value: 'leetcode', label: 'LeetCode' },
+  { value: 'codechef', label: 'CodeChef' },
 ];
 
 export const UPSOLVE_STATUS_OPTIONS = [

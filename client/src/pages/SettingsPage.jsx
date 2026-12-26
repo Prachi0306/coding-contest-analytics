@@ -2,12 +2,46 @@ import { useState, useEffect, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { platformsAPI, authAPI, resolveAssetUrl } from '../api';
 import useAuthStore from '../store/authStore';
-import { Alert, Button, Card, ConfirmModal, PageLoader } from '../components/ui';
+import useThemeStore from '../store/themeStore';
+import ThemeSwitcher from '../components/ThemeSwitcher';
+import {
+  Alert,
+  Badge,
+  Button,
+  CameraIcon,
+  Card,
+  CheckIcon,
+  ConfirmModal,
+  EditIcon,
+  ExternalLinkIcon,
+  InfoIcon,
+  LinkIcon,
+  LogOutIcon,
+  PageLoader,
+  RefreshIcon,
+  TargetIcon,
+  UserIcon,
+} from '../components/ui';
 
 const PLATFORMS = [
-  { key: 'codeforces', label: 'Codeforces', icon: '🟣', color: '#a78bfa', gradient: 'linear-gradient(135deg, #6c5ce7, #a78bfa)', placeholder: 'e.g. tourist', profileUrl: (h) => `https://codeforces.com/profile/${h}` },
-  { key: 'leetcode', label: 'LeetCode', icon: '🟡', color: '#f0a030', gradient: 'linear-gradient(135deg, #e09000, #f0c060)', placeholder: 'e.g. neetcode', profileUrl: (h) => `https://leetcode.com/u/${h}` },
-  { key: 'codechef', label: 'CodeChef', icon: '🔵', color: '#22d3ee', gradient: 'linear-gradient(135deg, #0891b2, #22d3ee)', placeholder: 'e.g. codechef_master', profileUrl: (h) => `https://www.codechef.com/users/${h}` },
+  {
+    key: 'codeforces',
+    label: 'Codeforces',
+    placeholder: 'e.g. tourist',
+    profileUrl: (h) => `https://codeforces.com/profile/${h}`,
+  },
+  {
+    key: 'leetcode',
+    label: 'LeetCode',
+    placeholder: 'e.g. neetcode',
+    profileUrl: (h) => `https://leetcode.com/u/${h}`,
+  },
+  {
+    key: 'codechef',
+    label: 'CodeChef',
+    placeholder: 'e.g. codechef_master',
+    profileUrl: (h) => `https://www.codechef.com/users/${h}`,
+  },
 ];
 
 export default function SettingsPage() {
@@ -15,6 +49,8 @@ export default function SettingsPage() {
   const updateUser = useAuthStore((state) => state.updateUser);
   const checkAuth = useAuthStore((state) => state.checkAuth);
   const logout = useAuthStore((state) => state.logout);
+  const themePreference = useThemeStore((state) => state.preference);
+  const resolvedTheme = useThemeStore((state) => state.resolvedTheme);
   const navigate = useNavigate();
 
   const fileInputRef = useRef(null);
@@ -34,13 +70,11 @@ export default function SettingsPage() {
   const [success, setSuccess] = useState('');
   const [editMode, setEditMode] = useState(false);
 
-  // Username edit state
   const [editingUsername, setEditingUsername] = useState(false);
   const [usernameInput, setUsernameInput] = useState(user?.username || '');
   const [savingUsername, setSavingUsername] = useState(false);
   const [usernameMsg, setUsernameMsg] = useState({ error: '', success: '' });
 
-  // Avatar state
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [avatarMsg, setAvatarMsg] = useState({ error: '', success: '' });
   const [avatarLoadError, setAvatarLoadError] = useState(false);
@@ -82,9 +116,13 @@ export default function SettingsPage() {
         const canvas = document.createElement('canvas');
         let { width, height } = img;
         if (width > height) {
-          if (width > maxSize) { height = Math.round((height * maxSize) / width); width = maxSize; }
-        } else {
-          if (height > maxSize) { width = Math.round((width * maxSize) / height); height = maxSize; }
+          if (width > maxSize) {
+            height = Math.round((height * maxSize) / width);
+            width = maxSize;
+          }
+        } else if (height > maxSize) {
+          width = Math.round((width * maxSize) / height);
+          height = maxSize;
         }
         canvas.width = width;
         canvas.height = height;
@@ -143,7 +181,10 @@ export default function SettingsPage() {
     }
 
     if (!/^[a-zA-Z0-9_-]+$/.test(trimmed)) {
-      setUsernameMsg({ error: 'Username may only contain letters, numbers, underscores, and hyphens.', success: '' });
+      setUsernameMsg({
+        error: 'Username may only contain letters, numbers, underscores, and hyphens.',
+        success: '',
+      });
       return;
     }
 
@@ -211,127 +252,84 @@ export default function SettingsPage() {
 
   return (
     <div className="page">
-      <div className="container" style={{ maxWidth: '720px', margin: '0 auto', padding: '0 24px' }}>
-
-        <div style={{ marginBottom: '32px' }}>
-          <h1 style={{
-            fontFamily: "var(--font-display)",
-            fontSize: '1.75rem',
-            fontWeight: 700,
-            background: 'linear-gradient(135deg, #eef2ff, #c4b5fd)',
-            WebkitBackgroundClip: 'text',
-            WebkitTextFillColor: 'transparent',
-            backgroundClip: 'text',
-            marginBottom: '6px',
-          }}>
-            ⚙️ Settings
-          </h1>
-          <p style={{ color: 'var(--text-muted)', fontSize: '0.875rem' }}>
-            Manage your profile, platform handles, and account preferences
+      <div className="container settings-container">
+        <div className="settings-header">
+          <h1 className="page-heading">Settings</h1>
+          <p className="section-subtitle">
+            Manage your profile identity, connected platform handles, and workspace theme.
           </p>
         </div>
 
-        {/* Profile Card with Avatar & Username */}
-        <Card style={{ padding: '24px 28px', marginBottom: '24px' }}>
-          <Alert variant="error" onDismiss={avatarMsg.error ? () => setAvatarMsg((p) => ({ ...p, error: '' })) : null}>{avatarMsg.error}</Alert>
+        {/* Profile & Account Card */}
+        <Card className="settings-section-card">
+          <Alert
+            variant="error"
+            onDismiss={avatarMsg.error ? () => setAvatarMsg((p) => ({ ...p, error: '' })) : null}
+          >
+            {avatarMsg.error}
+          </Alert>
           <Alert variant="success">{avatarMsg.success}</Alert>
-          <Alert variant="error" onDismiss={usernameMsg.error ? () => setUsernameMsg((p) => ({ ...p, error: '' })) : null}>{usernameMsg.error}</Alert>
+          <Alert
+            variant="error"
+            onDismiss={usernameMsg.error ? () => setUsernameMsg((p) => ({ ...p, error: '' })) : null}
+          >
+            {usernameMsg.error}
+          </Alert>
           <Alert variant="success">{usernameMsg.success}</Alert>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '20px', flexWrap: 'wrap' }}>
-            {/* Avatar with Click-to-Upload */}
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <div
-                style={{
-                  width: '68px',
-                  height: '68px',
-                  borderRadius: '50%',
-                  background: 'linear-gradient(135deg, rgba(108,92,231,0.2), rgba(168,85,247,0.1))',
-                  border: '2px solid rgba(124,92,252,0.3)',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  fontSize: '1.8rem',
-                  overflow: 'hidden',
-                  cursor: 'pointer',
-                  position: 'relative',
-                }}
+          <div className="settings-profile-row">
+            <div className="settings-avatar-wrap">
+              <button
+                type="button"
+                className="settings-avatar"
                 onClick={() => fileInputRef.current?.click()}
+                disabled={uploadingAvatar}
+                aria-label="Upload new profile picture"
                 title="Click to change profile picture"
               >
                 {resolvedAvatarUrl && !avatarLoadError ? (
                   <img
                     src={resolvedAvatarUrl}
-                    alt={user.username}
+                    alt={user?.username || 'Profile'}
                     onError={() => setAvatarLoadError(true)}
-                    style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                    className="settings-avatar__img"
                   />
                 ) : (
-                  '👤'
+                  <UserIcon size={26} />
                 )}
 
                 {uploadingAvatar && (
-                  <div style={{
-                    position: 'absolute',
-                    inset: 0,
-                    background: 'rgba(0,0,0,0.6)',
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    fontSize: '0.8rem',
-                    color: '#fff',
-                  }}>
-                    ⏳
-                  </div>
+                  <span className="settings-avatar__overlay" aria-live="polite">
+                    Uploading...
+                  </span>
                 )}
-              </div>
+              </button>
 
-              <Button
-                variant="secondary"
-                size="sm"
+              <button
+                type="button"
+                className="settings-avatar__trigger"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={uploadingAvatar}
-                style={{
-                  position: 'absolute',
-                  bottom: '-6px',
-                  right: '-6px',
-                  padding: '4px 6px',
-                  fontSize: '0.65rem',
-                  borderRadius: '50%',
-                  width: '24px',
-                  height: '24px',
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
                 title="Change Avatar"
                 aria-label="Change profile picture"
               >
-                📷
-              </Button>
+                <CameraIcon size={13} />
+              </button>
 
               <input
                 ref={fileInputRef}
                 type="file"
                 aria-label="Upload profile picture"
                 accept="image/png,image/jpeg,image/jpg,image/webp"
-                style={{ display: 'none' }}
+                className="settings-hidden-file"
                 onChange={handleAvatarFileChange}
               />
             </div>
 
-            {/* Username / Email Section */}
-            <div style={{ flex: 1, minWidth: '220px' }}>
+            <div className="settings-identity">
               {!editingUsername ? (
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <div style={{
-                    fontFamily: "var(--font-display)",
-                    fontSize: '1.2rem',
-                    fontWeight: 700,
-                    color: 'var(--text-primary)',
-                  }}>
-                    {user?.username || 'User'}
-                  </div>
+                <div className="settings-username-row">
+                  <h2 className="settings-username">{user?.username || 'User'}</h2>
                   <Button
                     variant="outline"
                     size="sm"
@@ -340,25 +338,20 @@ export default function SettingsPage() {
                       setEditingUsername(true);
                       setUsernameMsg({ error: '', success: '' });
                     }}
-                    style={{
-                      padding: '2px 8px',
-                      fontSize: '0.75rem',
-                      borderRadius: '4px',
-                    }}
+                    leftIcon={<EditIcon size={13} />}
                     title="Edit username"
                   >
-                    ✏️ Edit
+                    Edit
                   </Button>
                 </div>
               ) : (
-                <form onSubmit={handleSaveUsername} style={{ display: 'flex', gap: '6px', alignItems: 'center', marginBottom: '4px' }}>
+                <form onSubmit={handleSaveUsername} className="settings-username-form">
                   <input
                     type="text"
                     aria-label="New username"
-                    className="form-input"
+                    className="form-input settings-username-input"
                     value={usernameInput}
                     onChange={(e) => setUsernameInput(e.target.value)}
-                    style={{ padding: '4px 8px', fontSize: '0.9rem', maxWidth: '160px' }}
                     placeholder="New username"
                     maxLength={30}
                     autoFocus
@@ -369,47 +362,34 @@ export default function SettingsPage() {
                     size="sm"
                     loading={savingUsername}
                     disabled={!usernameInput.trim()}
-                    style={{ padding: '4px 10px', fontSize: '0.75rem' }}
                   >
                     {savingUsername ? 'Saving...' : 'Save'}
                   </Button>
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => {
                       setEditingUsername(false);
                       setUsernameInput(user?.username || '');
                     }}
-                    style={{ padding: '4px 8px', fontSize: '0.75rem' }}
                   >
                     Cancel
                   </Button>
                 </form>
               )}
-              <div style={{ fontSize: '0.8rem', color: 'var(--text-muted)', marginTop: '2px' }}>
-                {user?.email || ''}
-              </div>
+              <div className="settings-email">{user?.email || ''}</div>
             </div>
 
-            {/* Connection badge & logout */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <div style={{
-                background: connectedCount > 0
-                  ? 'rgba(52, 211, 153, 0.1)'
-                  : 'rgba(251, 191, 36, 0.1)',
-                border: `1px solid ${connectedCount > 0 ? 'rgba(52, 211, 153, 0.25)' : 'rgba(251, 191, 36, 0.25)'}`,
-                borderRadius: '20px',
-                padding: '6px 14px',
-                fontSize: '0.75rem',
-                fontWeight: 600,
-                color: connectedCount > 0 ? '#34d399' : '#fbbf24',
-              }}>
+            <div className="settings-account-actions">
+              <Badge variant={connectedCount > 0 ? 'positive' : 'warning'} dot>
                 {connectedCount}/3 Connected
-              </div>
+              </Badge>
               <Button
                 variant="danger"
                 size="sm"
                 onClick={() => setLogoutModalOpen(true)}
+                leftIcon={<LogOutIcon size={14} />}
               >
                 Logout
               </Button>
@@ -417,30 +397,34 @@ export default function SettingsPage() {
           </div>
         </Card>
 
-        <Card style={{ padding: '28px 28px 24px' }}>
-          <div style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            marginBottom: '24px',
-          }}>
+        {/* Application Theme Preference Card */}
+        <Card className="settings-section-card">
+          <div className="settings-preference-row">
             <div>
-              <h2 style={{
-                fontFamily: "var(--font-display)",
-                fontSize: '1.15rem',
-                fontWeight: 600,
-                color: 'var(--text-primary)',
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                marginBottom: '4px',
-              }}>
-                🔗 Platform Handles
+              <h2 className="card-title">Appearance</h2>
+              <p className="card-subtitle">
+                Choose Light, Dark, or match your system preference (currently {themePreference} →{' '}
+                {resolvedTheme}).
+              </p>
+            </div>
+            <div className="settings-theme-control">
+              <ThemeSwitcher variant="segmented" />
+            </div>
+          </div>
+        </Card>
+
+        {/* Platform Handles Card */}
+        <Card className="settings-section-card">
+          <div className="card-header settings-card-header">
+            <div>
+              <h2 className="card-title settings-card-title-row">
+                <LinkIcon size={17} />
+                <span>Platform Handles</span>
               </h2>
-              <p style={{ fontSize: '0.78rem', color: 'var(--text-muted)', lineHeight: 1.4 }}>
+              <p className="card-subtitle">
                 {hasAnyHandle
                   ? 'Your linked competitive programming profiles'
-                  : 'Link your profiles to start tracking stats'}
+                  : 'Link your profiles to start tracking contest ratings and submissions'}
               </p>
             </div>
             {!editMode && (
@@ -448,60 +432,35 @@ export default function SettingsPage() {
                 variant="secondary"
                 size="sm"
                 onClick={() => setEditMode(true)}
-                style={{ flexShrink: 0 }}
+                leftIcon={<EditIcon size={14} />}
               >
-                ✏️ {hasAnyHandle ? 'Edit Handles' : 'Add Handles'}
+                {hasAnyHandle ? 'Edit Handles' : 'Add Handles'}
               </Button>
             )}
           </div>
 
-          <Alert variant="error" onDismiss={error ? () => setError('') : null}>{error}</Alert>
+          <Alert variant="error" onDismiss={error ? () => setError('') : null}>
+            {error}
+          </Alert>
           <Alert variant="success">{success}</Alert>
 
           {!editMode ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+            <div className="settings-platform-list">
               {PLATFORMS.map((p) => {
                 const handle = original[p.key];
-                const isConnected = handle && handle.trim();
+                const isConnected = Boolean(handle && handle.trim());
                 return (
                   <div
                     key={p.key}
-                    style={{
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: '14px',
-                      padding: '14px 16px',
-                      borderRadius: 'var(--radius-md)',
-                      border: `1px solid ${isConnected ? `${p.color}25` : 'var(--border-color)'}`,
-                      background: isConnected
-                        ? `linear-gradient(135deg, ${p.color}08, transparent)`
-                        : 'rgba(12, 16, 36, 0.4)',
-                      transition: 'all 0.25s ease',
-                    }}
+                    className={`settings-platform-item ${
+                      isConnected ? 'settings-platform-item--connected' : ''
+                    }`.trim()}
                   >
-                    <div style={{
-                      width: '40px',
-                      height: '40px',
-                      borderRadius: '10px',
-                      background: isConnected
-                        ? `${p.color}15`
-                        : 'rgba(124, 92, 252, 0.06)',
-                      border: `1px solid ${isConnected ? `${p.color}30` : 'var(--border-color)'}`,
-                      display: 'flex',
-                      alignItems: 'center',
-                      justifyContent: 'center',
-                      fontSize: '1.1rem',
-                      flexShrink: 0,
-                    }}>
-                      {p.icon}
+                    <div className={`settings-platform-icon settings-platform-icon--${p.key}`} aria-hidden="true">
+                      <span className={`platform-pill__dot ${p.key}`} />
                     </div>
-                    <div style={{ flex: 1, minWidth: 0 }}>
-                      <div style={{
-                        fontSize: '0.82rem',
-                        fontWeight: 600,
-                        color: isConnected ? p.color : 'var(--text-muted)',
-                        marginBottom: '1px',
-                      }}>
+                    <div className="settings-platform-meta">
+                      <div className={`settings-platform-label settings-platform-label--${p.key}`}>
                         {p.label}
                       </div>
                       {isConnected ? (
@@ -509,175 +468,121 @@ export default function SettingsPage() {
                           href={p.profileUrl(handle)}
                           target="_blank"
                           rel="noopener noreferrer"
-                          style={{
-                            fontSize: '0.78rem',
-                            color: 'var(--text-secondary)',
-                            textDecoration: 'none',
-                            display: 'flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                          }}
-                          onMouseEnter={(e) => e.currentTarget.style.color = p.color}
-                          onMouseLeave={(e) => e.currentTarget.style.color = 'var(--text-secondary)'}
+                          className="settings-platform-link"
                         >
-                          {handle}
-                          <span style={{ fontSize: '0.65rem', opacity: 0.6 }}>↗</span>
+                          <span>{handle}</span>
+                          <ExternalLinkIcon size={12} />
                         </a>
                       ) : (
-                        <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                          Not connected
-                        </div>
+                        <div className="settings-platform-empty">Not connected</div>
                       )}
                     </div>
-                    <div style={{
-                      width: '8px',
-                      height: '8px',
-                      borderRadius: '50%',
-                      background: isConnected ? '#34d399' : 'var(--text-muted)',
-                      boxShadow: isConnected ? '0 0 8px rgba(52, 211, 153, 0.4)' : 'none',
-                      flexShrink: 0,
-                    }} />
+                    <Badge variant={isConnected ? 'positive' : 'neutral'} dot>
+                      {isConnected ? 'Connected' : 'Unlinked'}
+                    </Badge>
                   </div>
                 );
               })}
 
               {!hasAnyHandle && (
-                <div style={{
-                  textAlign: 'center',
-                  padding: '20px 16px 12px',
-                  color: 'var(--text-muted)',
-                  fontSize: '0.82rem',
-                }}>
-                  <div style={{ fontSize: '2rem', marginBottom: '8px', opacity: 0.5 }}>🔗</div>
-                  No platform handles connected yet.
-                  <br />
-                  <span style={{ color: 'var(--accent-primary-hover)', cursor: 'pointer', fontWeight: 600 }} onClick={() => setEditMode(true)}>
-                    Click "Add Handles" to get started →
-                  </span>
+                <div className="settings-empty-handles">
+                  <p>No platform handles connected yet.</p>
+                  <Button variant="outline" size="sm" onClick={() => setEditMode(true)}>
+                    Add Handles
+                  </Button>
                 </div>
               )}
             </div>
           ) : (
-            <form onSubmit={handleSave}>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {PLATFORMS.map((p) => (
-                  <div key={p.key} className="form-group" style={{ marginBottom: 0 }}>
-                    <label htmlFor={`settings-handle-${p.key}`} className="form-label" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                      <span>{p.icon}</span>
-                      <span style={{ color: p.color, fontWeight: 600 }}>{p.label}</span>
-                      <span style={{ color: 'var(--text-muted)', fontWeight: 400 }}>Handle</span>
+            <form onSubmit={handleSave} className="settings-handle-form">
+              {PLATFORMS.map((p) => {
+                const modified = form[p.key] !== original[p.key];
+                const connectedUnchanged = Boolean(form[p.key]) && !modified;
+                return (
+                  <div key={p.key} className="form-group">
+                    <label htmlFor={`settings-handle-${p.key}`} className="form-label settings-handle-label">
+                      <span className={`platform-pill__dot ${p.key}`} aria-hidden="true" />
+                      <span>{p.label} Handle</span>
                     </label>
-                    <div style={{ position: 'relative' }}>
+                    <div className="settings-handle-input-wrap">
                       <input
                         id={`settings-handle-${p.key}`}
                         type="text"
-                        className="form-input"
+                        className={`form-input ${modified ? 'settings-input--has-badge' : ''}`.trim()}
                         placeholder={p.placeholder}
                         value={form[p.key]}
                         onChange={(e) => setForm({ ...form, [p.key]: e.target.value })}
                         maxLength={64}
-                        style={{
-                          borderColor: form[p.key] ? `${p.color}40` : undefined,
-                          paddingRight: form[p.key] !== original[p.key] ? '36px' : undefined,
-                        }}
                       />
-                      {form[p.key] !== original[p.key] && (
-                        <span style={{
-                          position: 'absolute',
-                          right: '12px',
-                          top: '50%',
-                          transform: 'translateY(-50%)',
-                          fontSize: '0.65rem',
-                          color: '#fbbf24',
-                          fontWeight: 700,
-                          background: 'rgba(251, 191, 36, 0.1)',
-                          padding: '2px 6px',
-                          borderRadius: '4px',
-                          border: '1px solid rgba(251, 191, 36, 0.2)',
-                        }}>
-                          MODIFIED
-                        </span>
+                      {modified && (
+                        <Badge variant="warning" className="settings-modified-badge">
+                          Modified
+                        </Badge>
                       )}
                     </div>
-                    {form[p.key] && form[p.key] === original[p.key] && (
-                      <div style={{ fontSize: '0.72rem', color: '#34d399', marginTop: '2px' }}>
-                        ✓ Currently connected
+                    {connectedUnchanged && (
+                      <div className="settings-handle-status settings-handle-status--connected">
+                        <CheckIcon size={12} />
+                        <span>Currently connected</span>
                       </div>
                     )}
-                    {form[p.key] && form[p.key] !== original[p.key] && (
-                      <div style={{ fontSize: '0.72rem', color: '#fbbf24', marginTop: '2px' }}>
-                        ⚡ Will be updated on save
+                    {form[p.key] && modified && (
+                      <div className="settings-handle-status settings-handle-status--modified">
+                        <RefreshIcon size={12} />
+                        <span>Will be updated on save</span>
                       </div>
                     )}
                   </div>
-                ))}
-              </div>
+                );
+              })}
 
-              <div style={{ display: 'flex', gap: '12px', marginTop: '24px' }}>
+              <div className="settings-form-actions">
                 <Button
+                  type="button"
                   variant="outline"
-                  style={{ flex: 1 }}
                   onClick={handleCancel}
                   disabled={saving}
+                  className="settings-form-actions__cancel"
                 >
                   Cancel
                 </Button>
                 <Button
                   type="submit"
                   variant="primary"
-                  style={{ flex: 2 }}
                   loading={saving}
                   disabled={!hasChanges}
+                  className="settings-form-actions__save"
                 >
-                  {saving ? 'Saving...' : '💾 Save Changes'}
+                  {saving ? 'Saving...' : 'Save Changes'}
                 </Button>
               </div>
 
               {!hasChanges && (
-                <div style={{
-                  textAlign: 'center',
-                  marginTop: '12px',
-                  fontSize: '0.75rem',
-                  color: 'var(--text-muted)',
-                  fontStyle: 'italic',
-                }}>
-                  No changes to save
-                </div>
+                <div className="settings-no-changes">No changes to save</div>
               )}
             </form>
           )}
         </Card>
 
-        <Card style={{ padding: '20px 24px', marginTop: '24px' }}>
-          <h3 style={{
-            fontFamily: "var(--font-display)",
-            fontSize: '0.9rem',
-            fontWeight: 600,
-            color: 'var(--text-secondary)',
-            marginBottom: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '6px',
-          }}>
-            💡 Quick Tips
+        {/* Guidelines Card */}
+        <Card className="settings-section-card">
+          <h3 className="card-title settings-tips-title">
+            <InfoIcon size={16} />
+            <span>Handle Guidelines</span>
           </h3>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-            {[
-              { text: 'Use your exact handle as it appears on the platform', icon: '🎯' },
-              { text: 'You can update handles anytime from this page', icon: '🔄' },
-              { text: 'After updating, sync your data from the Dashboard', icon: '📊' },
-            ].map((tip, i) => (
-              <div key={i} style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '10px',
-                fontSize: '0.78rem',
-                color: 'var(--text-muted)',
-              }}>
-                <span>{tip.icon}</span>
-                <span>{tip.text}</span>
-              </div>
-            ))}
+          <div className="settings-tips-list">
+            <div className="settings-tip-item">
+              <TargetIcon size={14} className="settings-tip-icon" />
+              <span>Use your exact handle as shown on Codeforces, LeetCode, or CodeChef.</span>
+            </div>
+            <div className="settings-tip-item">
+              <RefreshIcon size={14} className="settings-tip-icon" />
+              <span>Changing a handle resets that platform&apos;s sync queue safely without losing other history.</span>
+            </div>
+            <div className="settings-tip-item">
+              <CheckIcon size={14} className="settings-tip-icon" />
+              <span>Run Sync Data on your Dashboard after saving handle updates.</span>
+            </div>
           </div>
         </Card>
 
@@ -691,7 +596,6 @@ export default function SettingsPage() {
           onConfirm={handleConfirmLogout}
           onCancel={() => setLogoutModalOpen(false)}
         />
-
       </div>
     </div>
   );
