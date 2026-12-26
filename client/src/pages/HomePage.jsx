@@ -71,7 +71,7 @@ export default function HomePage() {
   const user = useAuthStore((state) => state.user);
 
   return (
-    <main className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container">
         <section className="hero-section" aria-labelledby="home-hero-title">
           <div className="hero-eyebrow">

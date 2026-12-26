@@ -323,7 +323,7 @@ export default function DashboardPage() {
 
   if (loading && !hasLoadedData) {
     return (
-      <div className="page">
+      <main id="main-content" tabIndex={-1} className="page">
         <div className="container">
           <PageLoader label="Loading dashboard...">
             <div className="dash-skeleton-stack">
@@ -337,13 +337,13 @@ export default function DashboardPage() {
             </div>
           </PageLoader>
         </div>
-      </div>
+      </main>
     );
   }
 
   if (loadError && !hasLoadedData) {
     return (
-      <div className="page">
+      <main id="main-content" tabIndex={-1} className="page">
         <div className="container">
           <ErrorBanner
             title="Could not load your dashboard"
@@ -352,7 +352,7 @@ export default function DashboardPage() {
             retryLabel="Retry Dashboard Load"
           />
         </div>
-      </div>
+      </main>
     );
   }
 
@@ -361,7 +361,7 @@ export default function DashboardPage() {
     lastSyncAttemptAt !== lastSyncedAt;
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container">
         <Card className="dash-hero-card">
           <div className="profile-hero">
@@ -789,7 +789,12 @@ export default function DashboardPage() {
                           View all
                         </Link>
                       </div>
-                      <div className="table-wrapper dash-recent-table">
+                      <div
+                        className="table-wrapper dash-recent-table"
+                        role="region"
+                        aria-label="Recent contests table"
+                        tabIndex={0}
+                      >
                         <table>
                           <thead>
                             <tr>
@@ -898,6 +903,6 @@ export default function DashboardPage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

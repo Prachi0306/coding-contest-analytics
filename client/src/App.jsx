@@ -46,6 +46,9 @@ function AppRoutes() {
 
   return (
     <ErrorBoundary resetKey={location.pathname}>
+      <a href="#main-content" className="skip-link">
+        Skip to main content
+      </a>
       <Navbar />
       <Suspense fallback={<PageLoader label="Loading page..." fullHeight />}>
         <Routes>

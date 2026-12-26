@@ -734,7 +734,7 @@ export default function UpsolvePage() {
       : 0;
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container">
         <div className="section-header">
           <div>
@@ -1376,7 +1376,7 @@ export default function UpsolvePage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }
 

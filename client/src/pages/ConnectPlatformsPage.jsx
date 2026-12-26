@@ -80,14 +80,14 @@ export default function ConnectPlatformsPage() {
 
   if (loading) {
     return (
-      <div className="page">
+      <main id="main-content" tabIndex={-1} className="page">
         <PageLoader label="Loading platform status..." />
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container connect-container">
         <Card padding="lg" className="connect-card">
           <div className="connect-header">
@@ -174,6 +174,6 @@ export default function ConnectPlatformsPage() {
           </form>
         </Card>
       </div>
-    </div>
+    </main>
   );
 }

@@ -3,7 +3,7 @@ import { Badge, Button, Card } from '../components/ui';
 
 export default function NotFoundPage() {
   return (
-    <main className="page state-page" aria-labelledby="not-found-title">
+    <main id="main-content" tabIndex={-1} className="page state-page" aria-labelledby="not-found-title">
       <div className="container">
         <Card padding="lg" className="state-card">
           <Badge variant="info" dot className="state-card__badge">

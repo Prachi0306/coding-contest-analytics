@@ -195,8 +195,8 @@
 }
 
 .btn--primary:hover:not(:disabled):not([aria-disabled="true"]) {
-  background: var(--accent-primary-hover);
-  border-color: var(--accent-primary-hover);
+  background: var(--accent-primary-fill-hover);
+  border-color: var(--accent-primary-fill-hover);
   box-shadow: var(--shadow-md);
 }
 
@@ -578,6 +578,20 @@ tbody tr:hover td {
 
 .platform-pill__dot.codechef {
   background: var(--color-codechef);
+}
+
+@media (max-width: 420px) {
+  .platform-filters {
+    width: 100%;
+    gap: 4px;
+  }
+
+  .platform-pill {
+    padding: 6px 10px;
+    font-size: var(--text-xs);
+    flex: 1 1 auto;
+    justify-content: center;
+  }
 }
 
 /* Pagination */

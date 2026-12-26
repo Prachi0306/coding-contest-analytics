@@ -12,7 +12,7 @@ export default function AuthLayout({
   highlights = [],
 }) {
   return (
-    <main className="auth-layout">
+    <main id="main-content" tabIndex={-1} className="auth-layout">
       <section className="auth-form-panel" aria-labelledby="auth-page-title">
         <div className="auth-card">
           <div className="auth-card__header">

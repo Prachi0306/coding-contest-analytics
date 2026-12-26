@@ -2532,8 +2532,14 @@
     grid-template-columns: auto 1fr;
   }
 
+  .profile-actions {
+    grid-column: 1 / -1;
+    justify-content: space-between;
+  }
+
   .profile-rank {
-    grid-column: span 2;
+    border-right: none;
+    padding-right: 0;
     text-align: left;
   }
 }
@@ -3024,4 +3030,21 @@
   .connect-actions {
     flex-direction: column;
   }
+}
+
+@media (max-width: 480px) {
+  .schedule-calendar-card,
+  .schedule-agenda-card {
+    padding: var(--space-md);
+  }
+
+  .upsolve-tab-btn {
+    max-width: calc(100vw - 48px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+#main-content:focus {
+  outline: none;
 }

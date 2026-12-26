@@ -457,7 +457,7 @@ export default function ContestsPage() {
   const typeOptions = getContestTypeOptions(platform);
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container">
         <div className="contests-header">
           <div>
@@ -718,7 +718,12 @@ export default function ContestsPage() {
                   ) : (
                     <>
                       <Card padding="none" className="table-card">
-                        <div className="table-wrapper table-wrapper--flush">
+                        <div
+                          className="table-wrapper table-wrapper--flush"
+                          role="region"
+                          aria-label="Past contests table"
+                          tabIndex={0}
+                        >
                           <table>
                             <thead>
                               <tr>
@@ -843,6 +848,6 @@ export default function ContestsPage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

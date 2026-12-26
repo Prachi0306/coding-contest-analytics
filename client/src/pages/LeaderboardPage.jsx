@@ -180,7 +180,7 @@ export default function LeaderboardPage() {
     : null;
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container">
         <div className="section-header">
           <div>
@@ -314,7 +314,12 @@ export default function LeaderboardPage() {
         ) : (
           <>
             <Card padding="none" className="table-card">
-              <div className="table-wrapper table-wrapper--flush">
+              <div
+                className="table-wrapper table-wrapper--flush"
+                role="region"
+                aria-label="Leaderboard rankings table"
+                tabIndex={0}
+              >
                 <table>
                   <thead>
                     <tr>
@@ -453,6 +458,6 @@ export default function LeaderboardPage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

@@ -94,6 +94,7 @@
   /* Brand & Semantic Colors */
   --accent-primary: #5b46e5;
   --accent-primary-fill: #5b46e5;
+  --accent-primary-fill-hover: #4338ca;
   --accent-primary-hover: #4338ca;
   --accent-primary-subtle: rgba(91, 70, 229, 0.1);
   --accent-primary-tint: rgba(91, 70, 229, 0.16);
@@ -209,6 +210,7 @@
   /* Brand & Semantic Colors */
   --accent-primary: #7c6af2;
   --accent-primary-fill: #624ce3;
+  --accent-primary-fill-hover: #543dd8;
   --accent-primary-hover: #9182f6;
   --accent-primary-subtle: rgba(124, 106, 242, 0.16);
   --accent-primary-tint: rgba(124, 106, 242, 0.24);

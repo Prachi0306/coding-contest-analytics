@@ -1,4 +1,23 @@
 /* ─── Layout & Shell Motion ─────────────────────────────────────────────── */
+.skip-link {
+  position: fixed;
+  top: -100px;
+  left: var(--space-md);
+  z-index: calc(var(--z-toast) + 10);
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  background: var(--accent-primary-fill);
+  color: var(--text-on-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  box-shadow: var(--shadow-lg);
+  transition: top var(--transition-fast);
+}
+
+.skip-link:focus {
+  top: var(--space-md);
+}
+
 .container {
   max-width: var(--container-max);
   margin: 0 auto;
@@ -190,8 +209,8 @@
 }
 
 .nav-btn--primary:hover {
-  background: var(--accent-primary-hover);
-  border-color: var(--accent-primary-hover);
+  background: var(--accent-primary-fill-hover);
+  border-color: var(--accent-primary-fill-hover);
 }
 
 .nav-btn--ghost {

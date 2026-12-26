@@ -42,7 +42,7 @@ export default function VerifyEmailPage() {
   }, [email, token, navigate, verifyEmailAction]);
 
   return (
-    <main className="page auth-verify-page">
+    <main id="main-content" tabIndex={-1} className="page auth-verify-page">
       <Card padding="lg" className="auth-verify-card">
         {status === 'loading' && (
           <PageLoader

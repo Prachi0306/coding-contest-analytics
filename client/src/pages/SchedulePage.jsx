@@ -395,7 +395,7 @@ export default function SchedulePage() {
   });
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container">
         <div className="section-header">
           <div>
@@ -489,7 +489,7 @@ export default function SchedulePage() {
                   ))}
                 </div>
 
-                <div className="schedule-calendar-grid" role="grid" aria-label={monthTitle}>
+                <div className="schedule-calendar-grid" role="group" aria-label={monthTitle}>
                   {monthCells.map((cell, idx) => {
                     if (!cell) {
                       return <div key={`blank-${idx}`} className="schedule-calendar-empty" />;
@@ -702,6 +702,6 @@ export default function SchedulePage() {
           </>
         )}
       </div>
-    </div>
+    </main>
   );
 }

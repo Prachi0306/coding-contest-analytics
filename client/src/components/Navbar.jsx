@@ -134,13 +134,50 @@ export default function Navbar() {
     };
   }, [mobileMenuOpen]);
 
-  // Prevent background body scroll when mobile drawer is expanded
+  // Prevent background body scroll when mobile drawer is expanded and auto-close on desktop resize
   useEffect(() => {
     if (!mobileMenuOpen || typeof document === 'undefined') return undefined;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
+    let mql = null;
+    const handleViewportMatch = (event) => {
+      if (event.matches) {
+        setMobileMenuOpen(false);
+      }
+    };
+    const handleResize = () => {
+      if (typeof window !== 'undefined' && window.innerWidth > 980) {
+        setMobileMenuOpen(false);
+      }
+    };
+
+    if (typeof window !== 'undefined') {
+      if (typeof window.matchMedia === 'function') {
+        mql = window.matchMedia('(min-width: 981px)');
+        if (mql.matches) {
+          setMobileMenuOpen(false);
+        } else if (typeof mql.addEventListener === 'function') {
+          mql.addEventListener('change', handleViewportMatch);
+        } else if (typeof mql.addListener === 'function') {
+          mql.addListener(handleViewportMatch);
+        }
+      } else if (typeof window.addEventListener === 'function') {
+        window.addEventListener('resize', handleResize);
+      }
+    }
+
     return () => {
       document.body.style.overflow = prevOverflow;
+      if (mql) {
+        if (typeof mql.removeEventListener === 'function') {
+          mql.removeEventListener('change', handleViewportMatch);
+        } else if (typeof mql.removeListener === 'function') {
+          mql.removeListener(handleViewportMatch);
+        }
+      } else if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+        window.removeEventListener('resize', handleResize);
+      }
     };
   }, [mobileMenuOpen]);
 

@@ -244,14 +244,14 @@ export default function SettingsPage() {
 
   if (loading) {
     return (
-      <div className="page">
+      <main id="main-content" tabIndex={-1} className="page">
         <PageLoader label="Loading settings..." />
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="page">
+    <main id="main-content" tabIndex={-1} className="page">
       <div className="container settings-container">
         <div className="settings-header">
           <h1 className="page-heading">Settings</h1>
@@ -597,6 +597,6 @@ export default function SettingsPage() {
           onCancel={() => setLogoutModalOpen(false)}
         />
       </div>
-    </div>
+    </main>
   );
 }

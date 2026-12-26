@@ -57,7 +57,7 @@ export default class ErrorBoundary extends Component {
     }
 
     return (
-      <main className="page state-page" role="alert" aria-labelledby="error-boundary-title">
+      <main id="main-content" tabIndex={-1} className="page state-page" role="alert" aria-labelledby="error-boundary-title">
         <div className="container">
           <Card padding="lg" className="state-card">
             <Badge variant="negative" dot className="state-card__badge">
